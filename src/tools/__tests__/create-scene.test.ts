@@ -1,3 +1,4 @@
+import Ajv from 'ajv'
 import { original } from './fixtures/v3-new13'
 import { describe, expect, it } from 'vitest'
 import { AgentHarness } from '../../agent/harness'
@@ -7,6 +8,7 @@ import { createCanvasStore } from '../../canvas/store'
 import { createBuiltinToolRegistry } from '../builtin'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
 import { createTempIdScope } from '../temp-id'
+import { validateSchema } from '../validate'
 import type { ToolCall } from '../protocol'
 
 const input = {
@@ -82,6 +84,8 @@ function makeMindmap(nodeCount: number) {
 }
 
 describe('create_scene × 真实 CanvasStore', () => {
+  const standard = new Ajv({ ownProperties: true })
+
   it('创建时按最终可见分支名去重，含多层字符引用的场景反复重排不改变原文', async () => {
     const { registry, store, ctx } = setup()
     const mindmap = {
@@ -269,11 +273,6 @@ describe('create_scene × 真实 CanvasStore', () => {
     const guidance = schema.properties.branches?.description
     expect(guidance).toMatch(/48.*不含根节点.*询问用户是否精简/)
     expect(guidance).not.toContain('不同画布')
-    expect(schema).toMatchObject({
-      properties: { branches: { minItems: 2, maxItems: 10 } },
-      if: { required: ['template'], properties: { template: { enum: ['product-mindmap'] } } },
-      then: { properties: { branches: { maxItems: 8 } } },
-    })
     const branches = Array.from({ length: 9 }, (_, i) => ({ label: '分支' + i }))
     const request = call({ ...input, branches })
     const preview = await registry.dryRun(request, ctx)
@@ -458,12 +457,19 @@ describe('create_scene × 真实 CanvasStore', () => {
     ['mindmap', 1, false],
     ['product-mindmap', 8, true],
     ['product-mindmap', 9, false],
+    ['product-mindmap', 11, false],
   ] as const)('%s 一级数组 %i 项，预检和执行一致', async (template, count, allowed) => {
     const { registry, store, ctx } = setup()
     const branches = Array.from({ length: count }, (_, i) => ({ label: '节点' + i }))
     const request = call(
       template === 'mindmap' ? { template, title: '图', branches } : { ...input, branches },
     )
+    const schema = registry.list().find((tool) => tool.name === 'create_scene')!.inputSchema
+    expect(standard.validate(schema, request.input)).toBe(allowed)
+    const issues = validateSchema(request.input, schema)
+    expect(issues.map((issue) => issue.path)).toEqual(allowed ? [] : ['/branches'])
+    if (template === 'product-mindmap' && !allowed)
+      expect(issues[0]?.message).toContain('最多允许 8 项')
     const dry = await registry.dryRun(request, ctx)
     const result = await registry.execute(request, ctx)
     expect(result.ok).toBe(allowed)
@@ -482,6 +488,11 @@ describe('create_scene × 真实 CanvasStore', () => {
       title: '图',
       branches: [{ label: '甲', children: [{ label: '中间', children }] }, { label: '乙' }],
     })
+    const schema = registry.list().find((tool) => tool.name === 'create_scene')!.inputSchema
+    expect(standard.validate(schema, request.input)).toBe(count === 6)
+    expect(validateSchema(request.input, schema).map((issue) => issue.path)).toEqual(
+      count === 6 ? [] : ['/branches/0/children/0/children'],
+    )
     const dry = await registry.dryRun(request, ctx)
     const result = await registry.execute(request, ctx)
     expect(result.ok).toBe(count === 6)

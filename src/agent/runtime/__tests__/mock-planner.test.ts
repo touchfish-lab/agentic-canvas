@@ -409,6 +409,7 @@ describe('离线智能动态规划 Mock Runtime', () => {
     ['layered-tb', '体检胶囊'],
     ['layered-lr', '仅传端点的体检胶囊'],
     ['layered-lr', '混合告警'],
+    ['layered-lr', '反向存储的主线'],
   ])('%s 由%s触发，修复完整的缓存旁路并保留其他流程', async (layout, source) => {
     const horizontal = layout === 'layered-lr'
     const card = (id: string, along: number, across = 300) => ({
@@ -425,12 +426,19 @@ describe('离线智能动态规划 Mock Runtime', () => {
     const cache = card('汇报缓存', 560, 120)
     const output = card('输出', 520)
     const nodes = [projection, attention, output, cache]
-    const edges = [
+    const flow = [
       buildConnectorElement(projection, attention, 'auto', 'auto'),
       buildConnectorElement(attention, output, 'auto', 'auto'),
       buildConnectorElement(projection, cache, 'auto', 'auto'),
       buildConnectorElement(cache, attention, 'auto', 'auto'),
     ]
+    // 依赖仍为投影到注意力。若按存储顺序检测，会误判为经过缓存的回路。
+    const edges = [...flow]
+    if (source === '反向存储的主线')
+      edges[0] = {
+        ...buildConnectorElement(attention, projection, 'auto', 'auto'),
+        style: { arrowStart: true, arrowEnd: false },
+      }
     const other = card('其他流程', 120, 1400)
     const end = card('其他终点', source === '混合告警' ? 160 : 320, 1400)
     const fixed = [
@@ -469,7 +477,7 @@ describe('离线智能动态规划 Mock Runtime', () => {
     )
     const after = store.getDocument()
     const axis = horizontal ? 'x' : 'y'
-    for (const edge of edges) {
+    for (const edge of flow) {
       expect(after.elements[edge.fromId]!.position[axis]).toBeLessThan(
         after.elements[edge.toId]!.position[axis],
       )

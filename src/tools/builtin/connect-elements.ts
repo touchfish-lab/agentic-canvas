@@ -43,6 +43,11 @@ const VALID_ANCHORS: ReadonlySet<AnchorPosition> = new Set([
 
 const VALID_STROKE_STYLES = new Set(['solid', 'dashed'])
 
+export const arrowProperties = {
+  arrowStart: { type: 'boolean' },
+  arrowEnd: { type: 'boolean' },
+}
+
 interface ConnectionDraft {
   readonly fromElement: CanvasElement
   readonly toElement: CanvasElement
@@ -85,7 +90,14 @@ export const connectElementsTool: ToolDefinition = {
             style: {
               type: 'object',
               description:
-                '可选连线样式（stroke/strokeWidth/strokeStyle/arrowStart/arrowEnd/opacity）',
+                '可选连线样式。默认 arrowEnd=true，反向需设置 arrowStart=true、arrowEnd=false。',
+              properties: {
+                stroke: { type: 'string' },
+                strokeWidth: { type: 'number', description: '线宽，必须为正数' },
+                strokeStyle: { type: 'string', enum: [...VALID_STROKE_STYLES] },
+                ...arrowProperties,
+                opacity: { type: 'number', description: '不透明度，取值 0 到 1' },
+              },
               additionalProperties: true,
             },
           },

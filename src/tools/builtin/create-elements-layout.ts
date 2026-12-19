@@ -4,6 +4,7 @@ import {
   partitionTitleBox,
 } from '../../canvas/layout/partitionGrid'
 import { containsChild, encloses } from '../../canvas/layout/spatial'
+import { directedConnector } from '../../canvas/layout/connectorDirection'
 import { domainLayout, isDomain, type DomainLayout } from '../../canvas/layout/domain'
 import {
   compactColumns,
@@ -147,9 +148,11 @@ function buildGraph(
     inc.set(node.tempId, [])
   }
   for (const conn of connectors) {
-    const from = conn.fromTempId
-    const to = conn.toTempId
-    if (from === undefined || to === undefined || from === to) continue
+    const { fromTempId, toTempId, style } = conn
+    if (fromTempId === undefined || toTempId === undefined || fromTempId === toTempId) continue
+    // 仅调整图的遍历方向。无向关系沿用声明顺序建树，锚点仍按原始端点计算。
+    const link = { fromId: fromTempId, toId: toTempId, style }
+    const { fromId: from, toId: to } = directedConnector(link) ?? link
     if (!byId.has(from) || !byId.has(to)) continue
     out.get(from)!.push(to)
     inc.get(to)!.push(from)

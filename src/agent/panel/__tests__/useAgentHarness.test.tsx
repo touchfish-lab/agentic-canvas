@@ -304,6 +304,139 @@ it.each(['原件', '关联连线'])(
   },
 )
 
+it('没有上下文快照也保存原选区，重开后上下文构建失败再重试仍保护关联线', async () => {
+  const store = createCanvasStore()
+  const a = buildShapeElement({ x: 0, y: 0 }, 'rectangle', '需求')
+  const b = buildShapeElement({ x: 250, y: 0 }, 'rectangle', '设计')
+  const edge = buildConnectorElement(a, b, 'right', 'left')
+  store.applyTransaction(buildUserCreateTransaction([a, b, edge]))
+  store.setSelection([a.id])
+  const { panelDeps } = createAppAssembly(store)
+  const call = { toolName: 'delete_elements', callId: 'del', input: { elementIds: [edge.id] } }
+  const deps = {
+    ...panelDeps,
+    context: vi.fn().mockReturnValue(undefined),
+    runtime: createRuntime([
+      { kind: 'episode-started', episode: 'delete' },
+      { kind: 'tool-call', episode: 'delete', call },
+      { kind: 'turn-done' },
+    ]),
+  }
+  const mount = () => renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  const first = mount()
+  let running!: Promise<void>
+  await act(async () => {
+    running = first.result.current.send('删除指定的线')
+  })
+  expect(first.result.current.pendingApproval?.selectionWarning).toContain('需求')
+  first.unmount()
+  await running
+  store.setSelection([])
+  deps.context.mockImplementationOnce(() => {
+    throw new Error('构建失败')
+  })
+  const second = mount()
+  await act(() => second.result.current.retry())
+  expect(second.result.current.entries.at(-1)).toMatchObject({
+    message: '构建失败',
+    retryable: true,
+  })
+  second.unmount()
+  const third = mount()
+  await act(async () => {
+    running = third.result.current.retry()
+  })
+  expect(third.result.current.pendingApproval?.selectionWarning).toContain('需求')
+  await act(async () => {
+    third.result.current.rejectPendingTool()
+    await running
+  })
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  const history = new AgentSession(CANVAS_ID).events()
+  expect(history.filter((event) => event.kind === 'user')).toHaveLength(1)
+  expect(history.filter((event) => event.kind === 'context')).toHaveLength(0)
+  expect(
+    history.filter((event) => event.kind === 'selection').map((event) => event.selectedIds),
+  ).toEqual([[a.id], [a.id]])
+})
+
+it.each(['有选区', '空选区', '记录缺失'])('重试旧会话的单项删除，兼容%s', async (mode) => {
+  const store = createCanvasStore()
+  const node = buildShapeElement({ x: 0, y: 0 }, 'rectangle', '需求')
+  store.applyTransaction(buildUserCreateTransaction([node]))
+  store.setSelection([])
+  const session = new AgentSession(CANVAS_ID)
+  session.append({ kind: 'user', turnId: 'old', text: '删除指定对象' })
+  if (mode !== '记录缺失') {
+    const snapshot = createAppAssembly(store).panelDeps.context!()!
+    session.append({
+      kind: 'context',
+      turnId: 'old',
+      ...snapshot,
+      selectedIds: mode === '有选区' ? [node.id] : [],
+    })
+    session.append({
+      kind: 'context',
+      turnId: 'old',
+      ...snapshot,
+      selectedIds: mode === '有选区' ? [] : [node.id],
+    })
+  }
+  session.append({ kind: 'turn', turnId: 'old', status: 'interrupted' })
+  session.flush()
+  const call = { toolName: 'delete_elements', callId: 'del', input: { elementIds: [node.id] } }
+  const deps = {
+    ...createAppAssembly(store).panelDeps,
+    runtime: createRuntime([
+      { kind: 'episode-started', episode: 'legacy' },
+      { kind: 'tool-call', call, episode: 'legacy' },
+      { kind: 'turn-done' },
+    ]),
+  }
+  const { result } = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  let running!: Promise<void>
+  await act(async () => {
+    running = result.current.retry()
+  })
+  if (mode === '空选区') {
+    expect(result.current.pendingApproval).toBeNull()
+    await running
+    expect(store.getDocument().elements[node.id]).toBeUndefined()
+    return
+  }
+  expect(result.current.pendingApproval?.selectionWarning).toContain(
+    mode === '记录缺失' ? '缺少原选区' : '需求',
+  )
+  await act(async () => {
+    result.current.rejectPendingTool()
+    await running
+  })
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+})
+
+it('首发上下文失败保留草稿，刷新后报错不能误重试上一条指令', async () => {
+  const session = new AgentSession(CANVAS_ID)
+  session.append({ kind: 'user', turnId: 'prior', text: '上一条指令' })
+  session.append({ kind: 'turn', turnId: 'prior', status: 'finished' })
+  session.flush()
+  const started = vi.fn()
+  const deps = {
+    ...createAppAssembly(createCanvasStore()).panelDeps,
+    context: () => {
+      throw new Error('首发失败')
+    },
+  }
+  const first = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  await act(() => first.result.current.send('新的指令', [], started))
+  expect(started).not.toHaveBeenCalled()
+  first.unmount()
+  const restored = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+  expect(restored.result.current.entries.at(-1)).toMatchObject({
+    message: '首发失败',
+    retryable: false,
+  })
+})
+
 describe('useAgentHarness 租约接线', () => {
   it('请求失败后重试和重开画布都使用原始引用，保留最新卡片内容', async () => {
     const store = createCanvasStore()
@@ -935,6 +1068,93 @@ it('部分重发 A+B 中的 A 并新增 C，真实 store 只增加一笔创建 C
       .sort(),
   ).toEqual(['A', 'B', 'C'])
 })
+
+it.each(['create_elements', 'update_elements'])(
+  '#363 %s 重试整批预检，失败再纠正后只提交缺少的项',
+  async (toolName) => {
+    const store = createCanvasStore()
+    const creating = toolName === 'create_elements'
+    const left = buildShapeElement({ x: 0, y: 0 }, 'rectangle', '原件一')
+    const right = buildShapeElement({ x: 250, y: 0 }, 'rectangle', '原件二')
+    if (!creating) store.applyTransaction(buildUserCreateTransaction([left, right]))
+    const { panelDeps } = createAppAssembly(store)
+    const batch = (callId: string, duplicate = false): ToolCall => {
+      const texts = callId === 'first' ? ['A'] : ['A', callId === 'blank' ? '' : 'B']
+      const elements = texts.map((text, i) => ({
+        tempId: 'tmp-' + (duplicate ? 0 : i),
+        kind: 'text',
+        text,
+        size: { width: 100, height: 60 },
+        position: { x: i * 250, y: 0 },
+      }))
+      const updates = texts.map((text, i) => ({
+        elementId: i === 0 || duplicate ? left.id : right.id,
+        text,
+      }))
+      return { toolName, callId, input: creating ? { elements } : { updates } }
+    }
+    let attempt = 0
+    const runtime: AgentRuntime = {
+      async *converse() {
+        const episode = 'batch-' + ++attempt
+        yield { kind: 'episode-started', episode }
+        if (attempt === 1) {
+          yield { kind: 'tool-call', episode, call: batch('first') }
+          throw new Error('连接中断')
+        }
+        yield { kind: 'tool-call', episode, call: batch('duplicate', true) }
+        yield { kind: 'tool-call', episode, call: batch(creating ? 'blank' : 'failed') }
+        yield { kind: 'tool-call', episode, call: batch('fixed') }
+        yield { kind: 'turn-done' }
+      },
+      resume: () => {},
+      tools: () => [],
+    }
+    const deps: AgentPanelDeps = {
+      ...panelDeps,
+      runtime,
+      async executeTool(call, episode, signal) {
+        if (call.callId === 'failed') {
+          return {
+            ok: false,
+            toolName,
+            callId: call.callId,
+            code: 'execution_failed',
+            message: '写入失败',
+          }
+        }
+        return panelDeps.executeTool(call, episode, signal)
+      },
+    }
+    const view = renderHook(() => useAgentHarness(deps, CANVAS_ID))
+    await act(() => view.result.current.send('补全卡片'))
+    await act(() => view.result.current.retry())
+    const results = new AgentSession(CANVAS_ID)
+      .events()
+      .filter((event) => event.kind === 'tool-result')
+      .map((event) => event.result)
+    expect(results).toMatchObject([
+      { ok: true },
+      {
+        ok: false,
+        code: 'invalid_params',
+        path: creating ? '/elements/1/tempId' : '/updates/1/elementId',
+      },
+      creating
+        ? { ok: false, code: 'invalid_params', path: '/elements/1/text' }
+        : { ok: false, code: 'execution_failed' },
+      { ok: true, output: { replayedIds: [expect.any(String)] } },
+    ])
+    const writes = store.getSnapshot().transactions.filter((tx) => tx.origin === 'agent')
+    expect(writes).toHaveLength(2)
+    expect(writes[1]?.operations).toHaveLength(1)
+    expect(
+      Object.values(store.getDocument().elements)
+        .map((node) => 'text' in node && node.text)
+        .sort(),
+    ).toEqual(['A', 'B'])
+  },
+)
 
 it('#363 重试只回传已有结果再断网时，本轮不累计旧事务', async () => {
   const store = createCanvasStore()

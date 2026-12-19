@@ -19,6 +19,7 @@ import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/bui
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
 import { ProviderRuntime } from '../agent/runtime/providers/runtime'
+import { EditReceipt } from '../agent/quality/edit-receipt'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import { checkFollowupEdit } from '../agent/quality/followup-edit'
 import type { CanvasDocument } from '../shared/element'
@@ -79,6 +80,7 @@ export function createAppAssembly(
 } {
   type EditTurn = {
     flow?: ReturnType<typeof providerFlow>
+    receipt?: EditReceipt
     before: CanvasDocument
     scope?: MentionScope
     mentionedIds: readonly string[]
@@ -113,7 +115,20 @@ export function createAppAssembly(
           runtimeProvider.id === 'mock'
             ? undefined
             : providerFlow(store, event.input, ids.length ? ids : store.getSnapshot().selectedIds)
-        turns.set(event.turnId, { flow, before: store.getDocument(), scope, mentionedIds: ids })
+        // 本地规划和对话入口没有分步 Runtime，在同一提交点收集回执，避免相信工具自报的事务。
+        const receipt =
+          runtime instanceof ProviderRuntime
+            ? undefined
+            : new EditReceipt(event.input, () => store.getDocument())
+        turns.set(event.turnId, {
+          flow,
+          receipt,
+          before: store.getDocument(),
+          scope,
+          mentionedIds: ids,
+        })
+      } else if (event.kind === 'tool-finished') {
+        turns.get(event.turnId)?.receipt?.record(event.result)
       } else if (event.kind === 'episode-started') {
         const turn = turns.get(event.turnId)
         if (turn) {
@@ -194,8 +209,14 @@ export function createAppAssembly(
       })
       try {
         const applied = store.applyTransaction(transaction)
-        if (runtime instanceof ProviderRuntime && committed)
-          runtime.captureCanvasCommit(transaction, applied.affectedIds, committed)
+        if (committed) {
+          if (runtime instanceof ProviderRuntime)
+            runtime.captureCanvasCommit(transaction, applied.affectedIds, committed)
+          else if (transaction.episode === episode)
+            episodes
+              .get(episode)
+              ?.receipt?.captureCommit(transaction, applied.affectedIds, committed)
+        }
         episodeDocuments.set(episode, committed ?? store.getDocument())
         if (episodeDocuments.size > MAX_TEMP_ID_SCOPES) {
           const oldestEpisode = episodeDocuments.keys().next().value
@@ -302,6 +323,8 @@ export function createAppAssembly(
       flowReceipt(episode) {
         return episodes.get(episode)?.flow?.receipt(episode)
       },
+      editReceipt: (turnId) =>
+        runtime instanceof ProviderRuntime ? runtime.currentReceipt : turns.get(turnId)?.receipt,
       localPlan(input, retryIds) {
         if (runtimeProvider.id !== 'mock') return
         const refs = retryIds ?? options.getMentionedIds?.() ?? []

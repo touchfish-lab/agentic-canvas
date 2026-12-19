@@ -164,6 +164,17 @@ describe('inspectCanvasDocument 纯规则引擎', () => {
     expect(inspectCanvasDocument(makeDoc(loginFlow('否'))).findings).toEqual([])
   })
 
+  it('V3新增11 阶段底框内两张年份卡片发生遮挡时仅定位到该对卡片', () => {
+    const { elements } = regressions.find(({ name }) => name === 'V3新增11')!
+    const previous = elements.find((element) => element.id === 'year-1986')!
+    const overlap = elements.map((element) =>
+      element.id === 'year-1997' ? { ...element, position: previous.position } : element,
+    )
+    expect(inspectCanvasDocument(makeDoc(overlap)).findings).toMatchObject([
+      { kind: 'overlapping-elements', elementIds: ['year-1986', 'year-1997'] },
+    ])
+  })
+
   it('多轴回环不掩盖其他普通逆向边', () => {
     const scene = regressions.find((item) => item.name === 'V2拓展17')!
     const items = [

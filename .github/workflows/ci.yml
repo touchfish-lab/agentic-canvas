@@ -61,8 +61,12 @@ jobs:
         run: |
           change=openspec/changes/verify-canvas-edit-receipts
           if [ ! -d "$change" ]; then
+            shopt -s nullglob
             archived=(openspec/changes/archive/*-verify-canvas-edit-receipts)
-            test "${#archived[@]}" -eq 1
+            if (( ${#archived[@]} != 1 )) || [[ ! -d "${archived[0]}" ]]; then
+              echo "::error::回执专项需要唯一的归档目录，实际匹配 ${#archived[@]} 项"
+              exit 1
+            fi
             change=${archived[0]}
           fi
           node "$change/check-samples.mjs"

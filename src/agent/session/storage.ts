@@ -14,6 +14,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+export function isElementIdList(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === 'string' && id.trim() !== '')
+}
+
 function isToolCall(value: unknown): boolean {
   if (!isRecord(value)) return false
   return (
@@ -41,9 +45,7 @@ function isEvent(value: unknown): value is AgentSessionEvent {
     case 'user':
       return (
         typeof value.text === 'string' &&
-        (value.mentionedIds === undefined ||
-          (Array.isArray(value.mentionedIds) &&
-            value.mentionedIds.every((id) => typeof id === 'string' && id.trim() !== ''))) &&
+        (value.mentionedIds === undefined || isElementIdList(value.mentionedIds)) &&
         (value.images === undefined ||
           (Array.isArray(value.images) &&
             value.images.every(
@@ -80,6 +82,8 @@ function isEvent(value: unknown): value is AgentSessionEvent {
       )
     case 'episode':
       return typeof value.episode === 'string'
+    case 'selection':
+      return isElementIdList(value.selectedIds)
     case 'context':
       return typeof value.text === 'string'
     case 'request':

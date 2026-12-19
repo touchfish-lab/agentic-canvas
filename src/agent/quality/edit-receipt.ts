@@ -90,6 +90,32 @@ export class EditReceipt {
     return this.finish('').text
   }
 
+  // 仅审批删除也会有回执，不能据此推断已补线。只认本轮新建且仍在原画布的连线。
+  get hasNewConnector() {
+    const after = this.read()
+    if (after.id !== this.before.id) return false
+    for (const [id, element] of this.committed) {
+      if (
+        element?.type === 'connector' &&
+        !this.before.elements[id] &&
+        after.elements[id] === element
+      )
+        return true
+    }
+    return false
+  }
+
+  // 审批回报也核对提交凭据，包含由 store 级联删除的连线。
+  deletedIds(transaction: AttributedTransaction) {
+    const affected = this.observed.get(transaction)
+    if (!affected) return []
+    const after = this.read()
+    if (after.id !== this.before.id) return []
+    return [...affected].filter(
+      (id) => this.committed.get(id) === undefined && !Object.hasOwn(after.elements, id),
+    )
+  }
+
   private readonly ids = new Set<string>()
   private failed = false
   private writeFailed = false

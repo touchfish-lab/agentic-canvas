@@ -1,6 +1,7 @@
 /** 从 AgentSession event log 派生 AgentPanel 视图;UI 不再持有第二份快照。 */
 
 import type { ToolExecutionResult } from '../../shared/tool-protocol'
+import { stopMessage } from '../session/interruption'
 import type { AgentSessionEvent } from '../session/types'
 import type { ChatEntry, ExecutionRecordEntry } from './types'
 
@@ -370,6 +371,10 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
   const promptByTurn = new Map<string, string>()
   const modelByTurn = new Map<string, string>()
   const episodeByTurn = new Map<string, string>()
+  // 恢复时可能为多个历史轮次补写终态。重试只属于最近一次真实尝试。
+  const latestAttempt = [...events]
+    .reverse()
+    .find((event) => event.kind !== 'turn' && event.kind !== 'canvas')
 
   for (const event of events) {
     switch (event.kind) {
@@ -470,10 +475,26 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
       case 'compaction':
       case 'compaction-start':
       case 'compaction-end':
+      case 'selection':
       case 'context':
         // context/compaction 不直接生成 UI 条目;保留用于 replay/compaction
         break
       case 'turn': {
+        // 页面刷新可能早于 recorder 的卸载回调。旧日志也可能只有 interrupted 终态。
+        if (
+          event.status === 'interrupted' &&
+          event.turnId === latestAttempt?.turnId &&
+          event.turnId !== 'legacy' &&
+          !entries.some((entry) => entry.turnId === event.turnId && entry.kind === 'error')
+        ) {
+          entries.push({
+            kind: 'error',
+            id: event.id,
+            turnId: event.turnId,
+            message: stopMessage(events, event.turnId, '上次生成已中断'),
+            retryable: true,
+          })
+        }
         // 没有 tool-result 的调用必须在这里收尾,否则刷新后永远显示「运行中」
         const message =
           event.status === 'aborted'

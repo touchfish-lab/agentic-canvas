@@ -36,6 +36,7 @@ export const arrangeElementsTool: ToolDefinition = {
         type: 'array',
         minItems: 2,
         maxItems: MAX_ELEMENTS,
+        uniqueItems: true,
         description: `要整理的真实元素 ID，先去重，2-${MAX_ELEMENTS} 个，不能包含 connector/scene`,
         items: { type: 'string' },
       },
@@ -131,9 +132,9 @@ function arrangeFlow(
   if (targets.some((node) => node.sceneId)) return reject('场景内节点请用 reflow_scene 重排。')
   const all = Object.values(elements)
   const links = all.filter((edge): edge is ConnectorElement => edge.type === 'connector')
-  const edges = links.filter((edge) => selected.has(edge.fromId) && selected.has(edge.toId))
-  if (edges.some((edge) => edge.style.arrowStart || edge.style.arrowEnd === false))
-    return reject('存在方向不明确的连线，请选择单向流程。')
+  const internal = links.filter((edge) => selected.has(edge.fromId) && selected.has(edge.toId))
+  const edges = directedConnectors(internal)
+  if (edges.length !== internal.length) return reject('存在方向不明确的连线，请选择单向流程。')
   const connected = new Set(edges.flatMap((edge) => [edge.fromId, edge.toId]))
   if (connected.size !== selected.size)
     return reject('请仅选择已有连线相连的节点，移除孤立标题和注释。')

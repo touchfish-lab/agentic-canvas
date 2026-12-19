@@ -222,6 +222,10 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private readCanvas?: () => CanvasDocument
   private receipt?: EditReceipt
   private repair?: string
+  get currentReceipt() {
+    return this.receipt
+  }
+
   setCanvasReader(read: () => CanvasDocument) {
     this.readCanvas = read
   }

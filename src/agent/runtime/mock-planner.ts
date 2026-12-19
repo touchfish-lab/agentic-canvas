@@ -1,4 +1,5 @@
 import { hasFlowCycle } from '../../canvas/layout/dagArrange'
+import { directedConnectors } from '../../canvas/layout/connectorDirection'
 import { containers, containsChild, layoutCards } from '../../canvas/layout/spatial'
 /**
  * 离线智能动态规划器：为默认 Mock Runtime 提供真实画布感知、工具联动与避让排布能力。
@@ -604,9 +605,7 @@ function attachIsolatedNodes(snapshot: CanvasStoreSnapshot, isolated: ReadonlySe
 function includeOverlappingCycles(snapshot: CanvasStoreSnapshot, targets: CanvasElement[]) {
   const ids = new Set(targets.map((node) => node.id))
   const cards = layoutCards(visibleFreeNodes(snapshot))
-  const links = Object.values(snapshot.document.elements).filter(
-    (node) => node.type === 'connector',
-  )
+  const links = directedConnectors(Object.values(snapshot.document.elements))
   for (const { elementIds, edges } of diagnosedFlows(cards, links, [...ids])) {
     if (!hasFlowCycle(elementIds, edges)) continue
     for (const id of elementIds) ids.add(id)
@@ -654,7 +653,8 @@ function planHierarchyRepairs(
       pending.add('流程超过 ' + MAX_ARRANGE_NODES + ' 个节点，请分段整理。')
       continue
     }
-    if (edges.some((edge) => edge.style.arrowStart || edge.style.arrowEnd === false)) {
+    const directed = directedConnectors(edges)
+    if (directed.length !== edges.length) {
       pending.add('流程方向不明确，请核对连线箭头。')
       continue
     }
@@ -666,12 +666,12 @@ function planHierarchyRepairs(
       pending.add('流程涉及分区，请核对分区内的布局。')
       continue
     }
-    if (hasFlowCycle(elementIds, edges)) {
+    if (hasFlowCycle(elementIds, directed)) {
       wholeFlowCycle = elementIds.length === nodes.length
       pending.add('层级中存在回路，请核对连线方向。')
       continue
     }
-    plans.push({ elementIds, layout: diagnosedLayout(elements, edges) })
+    plans.push({ elementIds, layout: diagnosedLayout(elements, directed) })
   }
   return { plans, pending, wholeFlowCycle }
 }

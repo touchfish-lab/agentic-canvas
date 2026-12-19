@@ -2,8 +2,9 @@
  * 入参校验器 · 结构校验(JSON Schema 子集)+ 语义规则(任务 1.2 / 1.3,design M1-D/M1-E)。
  *
  * 选型说明:M1-E 首选 ajv,收敛会未批准新增依赖,本文件为降级方案——手写子集校验器,
- * 仅支持 type(object/array/string/number/integer/boolean/null)、properties、required、
- * items(单 schema 形态)、minItems/maxItems、if/then/else、enum、additionalProperties(仅 false 时拒绝未知字段);
+ * 仅支持 type(object/array/string/number/integer/boolean/null)、properties、required、minProperties、
+ * items(单 schema 形态)、minItems/maxItems、uniqueItems(字符串数组)、if/then/else、
+ * enum、additionalProperties(仅 false 时拒绝未知字段);
  * description 等其余关键字一律忽略。收敛会若批准 ajv,直接替换 validateSchema 内部实现,
  * 对外签名(SchemaIssue / SchemaIssues)保持不变,调用方(registry / builtin)零改动。
  *
@@ -177,12 +178,12 @@ function validateNode(
     return
   }
 
-  // ③ object 关键字:required → additionalProperties(false) → properties
+  // ③ object 关键字:required → additionalProperties(false) → minProperties → properties
   if (isPlainObject(value)) {
     const required = schema.required
     if (Array.isArray(required)) {
       for (const key of required) {
-        if (typeof key === 'string' && !(key in value)) {
+        if (typeof key === 'string' && !Object.hasOwn(value, key)) {
           issues.push({
             path: childPointer(path, key),
             message: `缺少必填字段 ${key}`,
@@ -195,7 +196,7 @@ function validateNode(
 
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(value)) {
-        if (propertySchemas === undefined || !(key in propertySchemas)) {
+        if (propertySchemas === undefined || !Object.hasOwn(propertySchemas, key)) {
           issues.push({
             path: childPointer(path, key),
             message: `存在未知字段 ${key}:本工具不接受 schema 未定义的字段(additionalProperties: false),请删除该字段`,
@@ -204,9 +205,17 @@ function validateNode(
       }
     }
 
+    const { minProperties } = schema
+    if (typeof minProperties === 'number' && Object.keys(value).length < minProperties) {
+      issues.push({
+        path,
+        message: `字段 ${path} 至少需要 ${minProperties} 个属性，请补充要修改的字段`,
+      })
+    }
+
     if (propertySchemas !== undefined) {
       for (const [key, childSchema] of Object.entries(propertySchemas)) {
-        if (key in value) {
+        if (Object.hasOwn(value, key)) {
           const node = asSchemaNode(childSchema)
           if (node !== undefined) {
             validateNode(value[key], node, childPointer(path, key), issues)
@@ -233,8 +242,16 @@ function validateNode(
     }
     const items = asSchemaNode(schema.items)
     if (items !== undefined) {
+      const seen = schema.uniqueItems === true && items.type === 'string' ? new Set<string>() : null
       value.forEach((item, index) => {
-        validateNode(item, items, childPointer(path, index), issues)
+        const itemPath = childPointer(path, index)
+        validateNode(item, items, itemPath, issues)
+        if (seen && typeof item === 'string') {
+          if (seen.has(item)) {
+            issues.push({ path: itemPath, message: `字段 ${itemPath} 重复，请去重后重试` })
+          }
+          seen.add(item)
+        }
       })
     }
   }

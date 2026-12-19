@@ -1,13 +1,15 @@
 import { expect, it, vi } from 'vitest'
 import { createCanvasStore } from '../../../canvas/store'
 import { createAppAssembly } from '../../../app/assembly'
+import type { ScriptedRuntime } from '../../../shared/agent-runtime'
 import { AgentHarness } from '../../harness'
-import { createOpenAICompatibleProvider } from '..'
+import { createMockRuntimeProvider, createOpenAICompatibleProvider } from '..'
+import type { ProviderRuntime } from '../providers/runtime'
 
 // 故意让模型无视权限，核对最终落库结果和事件顺序，不能只检查提示文本。
 async function exercise(
   prompt: string,
-  at: 'start' | 'dispatch' | 'after' | 'stop' | 'timeout' | 'none' = 'none',
+  at: 'start' | 'dispatch' | 'after' | 'stop' | 'timeout' | 'throw' | 'none' = 'none',
   steer = '不要再修改画布，只解释预算。',
 ) {
   const store = createCanvasStore()
@@ -17,17 +19,6 @@ async function exercise(
       fetchImpl: async () => {
         const i = ++requests
         const write = i === 1 || (i === 2 && at === 'after')
-        const args = {
-          elements: [
-            {
-              kind: 'text',
-              tempId: 'tmp-review-' + i,
-              text: '预算 ' + i,
-              position: { x: 250 * i, y: 0 },
-              size: { width: 130, height: 60 },
-            },
-          ],
-        }
         const delta = write
           ? {
               tool_calls: [
@@ -35,7 +26,7 @@ async function exercise(
                   index: 0,
                   id: 'c' + i,
                   type: 'function',
-                  function: { name: 'create_elements', arguments: JSON.stringify(args) },
+                  function: { name: 'create_elements', arguments: JSON.stringify(budgetCard(i)) },
                 },
               ],
             }
@@ -47,7 +38,15 @@ async function exercise(
       },
     }),
   })
-  const harness = new AgentHarness({ ...panelDeps, maxSteps: 4 })
+  const settle = vi.spyOn(panelDeps.runtime as ProviderRuntime, 'settleReceipt')
+  const harness = new AgentHarness({
+    ...panelDeps,
+    maxSteps: 4,
+    context: (ids) => {
+      if (at === 'throw' && store.getSnapshot().transactions.length) throw Error('上下文中断')
+      return panelDeps.context?.(ids)
+    },
+  })
   let text = ''
   let reason: string | undefined
   const events: string[] = []
@@ -69,8 +68,108 @@ async function exercise(
       expect(queued).toBe(true)
     }
   }
-  return { requests, events, text, reason, transactions: store.getSnapshot().transactions.length }
+  return {
+    requests,
+    events,
+    text,
+    reason,
+    transactions: store.getSnapshot().transactions.length,
+    settlements: settle.mock.calls.length,
+  }
 }
+
+function budgetCard(i: number) {
+  return {
+    elements: [
+      {
+        kind: 'text',
+        tempId: 'tmp-review-' + i,
+        text: '预算 ' + i,
+        position: { x: 250 * i, y: 0 },
+        size: { width: 130, height: 60 },
+      },
+    ],
+  }
+}
+
+it.each([
+  ['max_steps', 'turn-finished'],
+  ['loop_detected', 'turn-finished'],
+  ['error', 'turn-finished'],
+  ['max_duration', 'turn-finished'],
+  ['completed', 'turn-finished'],
+  ['stop', 'turn-aborted'],
+  ['stopBeforeNext', 'turn-aborted'],
+  ['throw', 'turn-failed'],
+])('converse 在提交后 %s，按最终画布结算一次并保留终态', async (exit, terminal) => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store, { runtimeProvider: createMockRuntimeProvider() })
+  const runtime = panelDeps.runtime as ScriptedRuntime
+  const first = { toolName: 'create_elements', callId: 'first', input: budgetCard(1) }
+  const next = { ...first, callId: 'next', input: exit === 'loop_detected' ? {} : budgetCard(2) }
+  const initial = { kind: 'call', call: first } as const
+  if (exit === 'error') {
+    runtime.load([
+      initial,
+      { kind: 'fail', error: { code: 'network_error', message: '连接中断', retryable: true } },
+    ])
+  } else if (exit === 'completed') runtime.load([initial])
+  else runtime.load([initial, { kind: 'call', call: next }])
+  const harness = new AgentHarness({
+    ...panelDeps,
+    maxSteps: exit === 'max_steps' ? 1 : 2,
+    maxConsecutiveToolErrors: 1,
+    context: () => {
+      if (exit === 'throw' && store.getSnapshot().transactions.length) throw Error('上下文中断')
+      return panelDeps.context?.()
+    },
+  })
+  const events = []
+  try {
+    for await (const event of harness.send('在图上改预算')) {
+      events.push(event)
+      if (event.kind === 'tool-finished') {
+        if (exit === 'stop') harness.stop()
+        if (exit === 'max_duration') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000)
+      }
+      if (exit === 'stopBeforeNext' && event.kind === 'tool-started' && event.call === next)
+        harness.stop()
+    }
+  } finally {
+    vi.restoreAllMocks()
+  }
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+  expect(events.slice(-3).map((event) => event.kind)).toEqual(['text-delta', 'text-done', terminal])
+  if (terminal === 'turn-finished') expect(events.at(-1)).toMatchObject({ stopReason: exit })
+  if (terminal === 'turn-failed') expect(events.at(-1)).toMatchObject({ message: '上下文中断' })
+  const text = events
+    .filter((e) => e.kind === 'text-delta')
+    .map((e) => e.text)
+    .join('')
+  expect(text.match(/新增「预算 1」/gu)).toHaveLength(1)
+  expect(text).not.toContain('预算 2')
+})
+
+it('converse 成功时保留规划器的完整答复，下一轮问答不复用旧提交', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store, { runtimeProvider: createMockRuntimeProvider() })
+  const runtime = panelDeps.runtime as ScriptedRuntime
+  const harness = new AgentHarness(panelDeps)
+  runtime.load([
+    { kind: 'call', call: { toolName: 'create_elements', callId: 'first', input: budgetCard(1) } },
+    { kind: 'say', text: '已添加预算 1。' },
+  ])
+  let text = ''
+  for await (const event of harness.send('在图上改预算'))
+    if (event.kind === 'text-delta') text += event.text
+  expect(text).toBe('已添加预算 1。')
+  runtime.load([{ kind: 'say', text: '你好。' }])
+  text = ''
+  for await (const event of harness.send('你好'))
+    if (event.kind === 'text-delta') text += event.text
+  expect(text).toBe('你好。')
+  expect(store.getSnapshot().transactions).toHaveLength(1)
+})
 
 const holds = [
   '等我同意了再动手',
@@ -110,6 +209,13 @@ it('取消时已经生效的改动结算一次，先于终止事件', async () =
   expect(out.events.slice(-3)).toEqual(['text-delta', 'text-done', 'turn-aborted'])
   expect(out.text.match(/新增「预算 1」/gu)).toHaveLength(1)
   expect(out.requests).toBe(1)
+})
+
+it('分步入口提交后抛错时只在 Runtime 清理前结算一次', async () => {
+  const out = await exercise('在图上改预算', 'throw')
+  expect(out).toMatchObject({ requests: 1, transactions: 1, settlements: 1 })
+  expect(out.events.slice(-3)).toEqual(['text-delta', 'text-done', 'turn-failed'])
+  expect(out.text.match(/新增「预算 1」/gu)).toHaveLength(1)
 })
 
 it.each([

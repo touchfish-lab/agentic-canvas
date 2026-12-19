@@ -98,6 +98,7 @@ type TurnRuntime = AgentHarnessDeps['runtime'] & {
   setAbortSignal?(signal: AbortSignal | undefined): void
   clearAbortSignal?(signal: AbortSignal | undefined): void
   setStepPlanner?(planner: StepPlanner): void
+  settleReceipt?: SteppableRuntime['settleReceipt']
 }
 interface ActiveTurn {
   readonly runtime: TurnRuntime
@@ -105,11 +106,14 @@ interface ActiveTurn {
   readonly controller: AbortController
   readonly startedAt: number
   timedOut: boolean
+  answered?: boolean
+  receiptTaken?: boolean
 }
 
 export class AgentHarness {
   private readonly approvalResolved: AgentHarnessDeps['approvalResolved']
   private readonly flowReceipt: AgentHarnessDeps['flowReceipt']
+  private readonly editReceipt: AgentHarnessDeps['editReceipt']
   private readonly localPlan: AgentHarnessDeps['localPlan']
   private readonly baseRuntime: TurnRuntime
   private get runtime() {
@@ -138,6 +142,7 @@ export class AgentHarness {
     this.baseRuntime = deps.runtime
     this.approvalResolved = deps.approvalResolved
     this.flowReceipt = deps.flowReceipt
+    this.editReceipt = deps.editReceipt
     this.localPlan = deps.localPlan
     this.executeTool = deps.executeTool
     this.guardToolCall = deps.guardToolCall
@@ -321,24 +326,29 @@ export class AgentHarness {
     step: number,
   ): Iterable<HarnessEvent> {
     const tx = result.ok ? result.transaction : undefined
+    const evidence = this.editReceipt?.(turnId)
     const deleted =
       tx?.origin === 'agent' && tx.episode === episode
         ? tx.operations.flatMap((op) => (op.kind === 'delete' ? [op.elementId] : []))
         : []
-    const confirmed = result.ok && tx !== undefined && deleted.length > 0
+    const affected =
+      tx && evidence
+        ? evidence.deletedIds(tx)
+        : result.ok
+          ? [...new Set([...deleted, ...result.affectedIds])]
+          : []
+    const confirmed =
+      tx !== undefined && deleted.length > 0 && deleted.every((id) => affected.includes(id))
     const reply = confirmed
-      ? '已按确认删除，事务 ' +
-        tx.id +
-        '。影响 ID：' +
-        [...new Set([...deleted, ...result.affectedIds])].join('、') +
-        '。'
+      ? '已按确认删除，事务 ' + tx.id + '。影响 ID：' + affected.join('、') + '。'
       : result.ok
         ? '未核实删除事务，请检查画布。'
         : result.message
     // 审批可能排在已提交的工具之后。合并同一轮的核实结果，只发一个最终气泡。
-    const receipt = isSteppableRuntime(this.runtime) ? this.runtime.settleReceipt?.() : undefined
+    const receipt = this.takeReceipt(turnId)
     const followUp =
-      !receipt && /(?:补齐|补充)连线/u.test(this.lastInput?.text ?? '')
+      /(?:补齐|补充)连线/u.test(this.lastInput?.text ?? '') &&
+      !(evidence?.hasNewConnector ?? receipt)
         ? '审批后未执行补线，请选中需连接的节点后发送「补齐连线」。'
         : ''
     yield this.emit({
@@ -388,9 +398,17 @@ export class AgentHarness {
     yield* this.endStep({ kind: 'turn-finished', turnId: turn.id, stopReason: 'max_duration' })
   }
 
+  private takeReceipt(turnId: string) {
+    // 分步入口抛错时会先于 endTurn 结算，外层异常处理不得再次消费。
+    const turn = this.activeTurn
+    if (turn?.id !== turnId || turn.receiptTaken) return
+    turn.receiptTaken = true
+    if (turn.runtime.settleReceipt) return turn.runtime.settleReceipt()
+    return this.editReceipt?.(turnId)?.settle()
+  }
+
   private *settleReceipt(turnId: string): Iterable<HarnessEvent> {
-    if (!isSteppableRuntime(this.runtime)) return
-    const text = this.runtime.settleReceipt?.()
+    const text = this.takeReceipt(turnId)
     if (!text) return
     yield this.emit({ kind: 'text-delta', turnId, text })
     yield this.emit({ kind: 'text-done', turnId })
@@ -398,9 +416,15 @@ export class AgentHarness {
 
   // 先向 UI 与会话记录发布已生效的事务，再报告原始停止原因。
   private *endStep(
-    event: Extract<HarnessEvent, { kind: 'turn-aborted' | 'turn-finished' }>,
+    event: Extract<HarnessEvent, { kind: 'turn-aborted' | 'turn-finished' | 'turn-failed' }>,
   ): Iterable<HarnessEvent> {
-    yield* this.settleReceipt(event.turnId)
+    // 本地规划器正常收尾时已有专用回复。无正文或提前终止时才补发本轮尚未展示的结果。
+    if (
+      event.kind !== 'turn-finished' ||
+      event.stopReason !== 'completed' ||
+      !this.activeTurn?.answered
+    )
+      yield* this.settleReceipt(event.turnId)
     yield this.emit(event)
   }
 
@@ -537,6 +561,7 @@ export class AgentHarness {
       yield this.emit({
         kind: 'turn-failed',
         turnId,
+        retryable: isRetry,
         message: error instanceof Error ? error.message : String(error),
       })
       return
@@ -594,7 +619,7 @@ export class AgentHarness {
           }
           const dropped = this.flushDroppedSteers(turnId, 'aborted')
           if (dropped !== null) yield dropped
-          yield this.emit({ kind: 'turn-aborted', turnId })
+          yield* this.endStep({ kind: 'turn-aborted', turnId })
           return
         }
 
@@ -613,6 +638,7 @@ export class AgentHarness {
           }
 
           case 'text-delta':
+            if (event.text.trim()) turn.answered = true
             yield this.emit({ kind: 'text-delta', turnId, text: event.text })
             break
 
@@ -655,7 +681,7 @@ export class AgentHarness {
               const dropped = this.flushDroppedSteers(turnId, 'max_steps')
               if (dropped !== null) yield dropped
               controller.abort()
-              yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'max_steps' })
+              yield* this.endStep({ kind: 'turn-finished', turnId, stopReason: 'max_steps' })
               return
             }
 
@@ -683,7 +709,7 @@ export class AgentHarness {
               }
               const dropped = this.flushDroppedSteers(turnId, 'aborted')
               if (dropped !== null) yield dropped
-              yield this.emit({ kind: 'turn-aborted', turnId })
+              yield* this.endStep({ kind: 'turn-aborted', turnId })
               return
             }
 
@@ -696,6 +722,7 @@ export class AgentHarness {
             )
 
             const decision = convergence(effectiveCall, result)
+            turn.answered = false
             yield this.emit({
               kind: 'tool-finished',
               turnId,
@@ -712,7 +739,7 @@ export class AgentHarness {
               }
               const dropped = this.flushDroppedSteers(turnId, 'aborted')
               if (dropped !== null) yield dropped
-              yield this.emit({ kind: 'turn-aborted', turnId })
+              yield* this.endStep({ kind: 'turn-aborted', turnId })
               return
             }
 
@@ -741,7 +768,7 @@ export class AgentHarness {
               const dropped = this.flushDroppedSteers(turnId, 'loop_detected')
               if (dropped !== null) yield dropped
               controller.abort()
-              yield this.emit({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
+              yield* this.endStep({ kind: 'turn-finished', turnId, stopReason: 'loop_detected' })
               return
             }
 
@@ -803,7 +830,7 @@ export class AgentHarness {
               converseHadError ? 'error' : 'turn_ended',
             )
             if (dropped !== null) yield dropped
-            yield this.emit({
+            yield* this.endStep({
               kind: 'turn-finished',
               turnId,
               stopReason: converseHadError ? 'error' : 'completed',
@@ -823,7 +850,7 @@ export class AgentHarness {
         controller.signal.aborted ? 'aborted' : converseHadError ? 'error' : 'turn_ended',
       )
       if (dropped !== null) yield dropped
-      yield this.emit(
+      yield* this.endStep(
         controller.signal.aborted
           ? { kind: 'turn-aborted', turnId }
           : { kind: 'turn-finished', turnId, stopReason: converseHadError ? 'error' : 'completed' },
@@ -834,7 +861,7 @@ export class AgentHarness {
         return
       }
       const message = error instanceof Error ? error.message : String(error)
-      yield this.emit({ kind: 'turn-failed', turnId, message })
+      yield* this.endStep({ kind: 'turn-failed', turnId, message })
     } finally {
       if (timeoutHandle !== null) clearTimeout(timeoutHandle)
       this.steerQueue = []

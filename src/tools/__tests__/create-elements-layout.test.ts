@@ -327,6 +327,54 @@ describe('create_elements · 自由创作声明式布局、自适应尺寸与防
     expect(httpsConn?.toAnchor).toBe('left')
   })
 
+  it.each(['layered-lr', 'layered-tb', 'radial'])(
+    '%s 仅起点有箭头时按可见方向建图，流式预览、试算、提交保留原始端点',
+    async (layout) => {
+      const { registry, ctx, store } = setup()
+      const nodes = ['B', 'A', 'C'].map((text) => ({ kind: 'shape', tempId: 'tmp-' + text, text }))
+      const reverse = {
+        kind: 'connector',
+        tempId: 'tmp-AB',
+        fromTempId: 'tmp-B',
+        toTempId: 'tmp-A',
+        style: { arrowStart: true, arrowEnd: false },
+      }
+      const branch = { kind: 'connector', tempId: 'tmp-AC', fromTempId: 'tmp-A', toTempId: 'tmp-C' }
+      const input = { layout, elements: [...nodes, reverse, branch] }
+      const preview = await registry.dryRun(call(input), ctx)
+      if (preview.kind !== 'plan') throw new Error('缺少反向分支预览')
+      const result = await registry.execute(call(input), ctx)
+      if (!result.ok) throw new Error(result.message)
+      const bindings = ctx.tempIds.bindings()
+      const byId = (id: string) => store.getDocument().elements[bindings.get('tmp-' + id)!]!
+      const axis = layout === 'layered-tb' ? 'y' : 'x'
+      expect(byId('A').position[axis]).toBeLessThan(byId('B').position[axis])
+      if (layout === 'radial') {
+        expect(byId('C').position.x).toBeLessThan(byId('A').position.x)
+      } else {
+        expect(byId('C').position[axis]).toEqual(byId('B').position[axis])
+        const ghosts = parseStreamingToolGhosts('create_elements', JSON.stringify(input), 'flow')
+        for (const { text } of nodes)
+          expect(ghosts).toContainEqual(
+            expect.objectContaining({ text, position: byId(text).position }),
+          )
+      }
+      for (const [i, { text }] of nodes.entries())
+        expect(preview.plan.creates[i]!.data?.position).toEqual(byId(text).position)
+      const anchors = {
+        fromAnchor: axis === 'x' ? 'left' : 'top',
+        toAnchor: axis === 'x' ? 'right' : 'bottom',
+      }
+      expect(preview.plan.creates[3]!.data).toMatchObject({ ...anchors, style: reverse.style })
+      expect(byId('AB')).toMatchObject({
+        ...anchors,
+        fromId: byId('B').id,
+        toId: byId('A').id,
+        style: reverse.style,
+      })
+    },
+  )
+
   it.each(['layered-lr', 'layered-tb'])(
     '%s 显式流程的 11 步计算链在预览与提交时沿主轴前进',
     async (layout) => {
@@ -918,6 +966,9 @@ it.each(['layered-lr', 'layered-tb'])('语义分支 %s · 无坐标虚影和提�
   const nodes = all.filter((el) => el.type === 'shape')
   expect(hasAnyOverlap(nodes)).toBe(false)
   expect(nodes[1]!.style.fill).toBe('#123456')
+  // 显式隐藏箭头的「否」分支仍按声明顺序排在决策节点之后。
+  const axis = layout === 'layered-lr' ? 'x' : 'y'
+  expect(nodes[2]!.position[axis]).toBeGreaterThan(nodes[0]!.position[axis])
   for (const node of nodes) {
     expect(ghosts).toContainEqual(
       expect.objectContaining({

@@ -108,6 +108,11 @@ export function readableInk(fill: string, color: string) {
 }
 
 export type DomainLayout = 'bracket' | 'swimlane' | 'roadmap'
+// 对阵树和泳道默认使用无向线，工具预检和最终布局必须采用同一方向。
+export function domainEndArrow(mode: DomainLayout): boolean {
+  return mode === 'roadmap'
+}
+
 export function isDomain(value: unknown): value is DomainLayout {
   return value === 'bracket' || value === 'swimlane' || value === 'roadmap'
 }
@@ -246,7 +251,7 @@ export function domainLayout(mode: DomainLayout, drafts: readonly MutableLayoutD
       edge.toAnchor ??= reversed ? 'right' : 'left'
     }
     edge.style.stroke ??= '#617E8C'
-    edge.style.arrowEnd ??= mode === 'roadmap'
+    edge.style.arrowEnd ??= domainEndArrow(mode)
   }
 }
 

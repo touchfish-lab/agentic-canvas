@@ -28,7 +28,7 @@ import {
   validateSceneSpec,
 } from '../../canvas/layout/validate'
 import type { SceneSpec } from '../../canvas/layout/types'
-import { productBranchConstraint, branchLimits, childLimits } from './mindmap-schema'
+import { mindmapConstraints, branchLimits, childLimits } from './mindmap-schema'
 
 export const sequenceMessages = {
   type: 'array',
@@ -60,7 +60,7 @@ export const createSceneTool: ToolDefinition = {
     '创建前先看 elementIndex。已有场景增删分支时请用 reflow_scene 传入原 sceneId 与完整新 spec，不要重复创建同一场景。',
   inputSchema: {
     type: 'object',
-    ...productBranchConstraint,
+    ...mindmapConstraints,
     properties: {
       template: {
         type: 'string',
@@ -85,7 +85,7 @@ export const createSceneTool: ToolDefinition = {
         type: 'string',
         description: '一句简介,可选,不超过 240 字（product-mindmap / timeline）',
       },
-      root: { type: 'string', description: '中心主题/根节点,如「计算机网络」或「智能画布」' },
+      root: { type: 'string', description: '根节点，product-mindmap 必填，mindmap 默认取标题' },
       layout: {
         type: 'string',
         enum: ['balanced', 'right', 'fishbone', 'tree'],
@@ -93,7 +93,7 @@ export const createSceneTool: ToolDefinition = {
           'mindmap 布局方向:balanced（左右双翼）、right（向右树形）、fishbone（鱼骨归因）、tree（组织架构）',
       },
       branches: {
-        ...branchLimits,
+        minItems: branchLimits.minItems,
         type: 'array',
         description: `mindmap 支持 ${branchLimits.minItems}-${branchLimits.maxItems} 个一级分支、最多 3 级且分支节点总数不超过 ${MAX_MINDMAP_TOTAL_NODES}（不含根节点，每个分支最多 ${childLimits.maxItems} 个子节点）。超限时先询问用户是否精简，确认后再提交调整后的完整导图。product-mindmap 支持 ${branchLimits.minItems}-${MAX_PRODUCT_BRANCHES} 个分支。`,
         items: {
@@ -142,7 +142,7 @@ export const createSceneTool: ToolDefinition = {
       },
       specs: {
         type: 'array',
-        description: '仅 product-mindmap / timeline 使用：1-8 个参数行，通用 mindmap 不要传',
+        description: 'product-mindmap 必填 1-8 个参数行，timeline 可选 0-4 个，通用 mindmap 请省略',
         items: {
           type: 'object',
           properties: {

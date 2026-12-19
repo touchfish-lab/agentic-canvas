@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentSession } from '../session'
 import { SessionRecorder } from '../recorder'
 import { agentSessionStorageKey, clearSessionEvents } from '../storage'
-import { deriveSessionView, visibleReply } from '../../panel/sessionView'
+import { deriveSessionView, latestTurnError, visibleReply } from '../../panel/sessionView'
+import { retrySelection } from '../interruption'
 import { buildSessionHistory } from '../history'
 
 class TestStorage implements Storage {
@@ -367,6 +368,43 @@ describe('AgentSession', () => {
     const again = new AgentSession('canvas-interrupted', storage)
     again.recoverInterruptedTurns()
     expect(again.events().filter((event) => event.kind === 'turn')).toHaveLength(1)
+    expect(latestTurnError(deriveSessionView(again.events()).entries)).toMatchObject({
+      turnId: 't1',
+      message: '上次生成已中断，本轮已应用 0 个事务。',
+      retryable: true,
+    })
+  })
+
+  it('首份快照前刷新也能恢复选区，旧轮和后续快照不得覆盖本次选择', () => {
+    const session = new AgentSession('selected', storage)
+    session.append({ kind: 'user', turnId: 'old', text: '之前的指令' })
+    session.append({ kind: 'selection', turnId: 'old', selectedIds: ['unrelated'] })
+    const recorder = new SessionRecorder(session, () => ['node'])
+    recorder.onEvent({ kind: 'turn-started', turnId: 'current', input: '删除指定关联线' })
+    const restored = new AgentSession('selected', storage)
+    restored.recoverInterruptedTurns()
+    const view = deriveSessionView(restored.events())
+    expect(view.entries.map((entry) => entry.kind)).toEqual(['user', 'user', 'error'])
+    expect(latestTurnError(view.entries)?.turnId).toBe('current')
+    restored.append({
+      kind: 'context',
+      turnId: 'current',
+      text: '',
+      hash: '1',
+      selectedIds: ['other'],
+      elementCount: 2,
+      estimatedChars: 0,
+      estimatedTokens: 0,
+    })
+    restored.append({ kind: 'user', isSteer: true, turnId: 'current', text: '更正一下' })
+    expect(retrySelection(restored.events())).toEqual({ ids: ['node'], missing: false })
+    expect(restored.surfaceEvents().map((event) => event.kind)).toEqual(['user', 'user', 'user'])
+    const retry = new SessionRecorder(restored, () => ['node', 'new'])
+    retry.onEvent({ kind: 'turn-started', turnId: 'retry', input: '删除指定关联线', retry: true })
+    const again = new AgentSession('selected', storage)
+    again.recoverInterruptedTurns()
+    expect(latestTurnError(deriveSessionView(again.events()).entries)?.turnId).toBe('retry')
+    expect(retrySelection(again.events()).ids).toEqual(['node', 'new'])
   })
 
   it('tool output 进入下一轮 provider history, 不只保留 summary', () => {
@@ -567,6 +605,7 @@ describe('AgentSession', () => {
       },
       { id: 'e3', turnId: 't1', at: 3, kind: 'context' },
       { id: 'e4', turnId: 't1', at: 4, kind: 'episode', episode: 'ep-1' },
+      { id: 'e5', turnId: 't1', at: 5, kind: 'selection', selectedIds: [123, ''] },
     ]
     storage.setItem(agentSessionStorageKey('canvas-bad-payload'), JSON.stringify(events))
 

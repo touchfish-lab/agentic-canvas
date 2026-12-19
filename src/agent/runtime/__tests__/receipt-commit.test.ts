@@ -1,9 +1,10 @@
 import { expect, it } from 'vitest'
 import { createCanvasStore } from '../../../canvas/store'
 import { createAppAssembly } from '../../../app/assembly'
+import type { ScriptedRuntime } from '../../../shared/agent-runtime'
 import type { AttributedTransaction, CanvasOperation } from '../../../shared/transaction'
 import { AgentHarness } from '../../harness'
-import { createOpenAICompatibleProvider } from '..'
+import { createMockRuntimeProvider, createOpenAICompatibleProvider } from '..'
 
 const node = (id: string, text: string) => ({
   id,
@@ -193,7 +194,16 @@ it.each(['nested', 'independent'] as const)(
   },
 )
 
-it.each([false, true])('审批删除时同一回执保留先前已经提交的补线，确认=%s', async (approve) => {
+it.each([
+  ['converse', false],
+  ['converse', true],
+  ['converse', 'fake'],
+  ['converse', 'deleteOnly'],
+  ['step', false],
+  ['step', true],
+  ['step', 'fake'],
+  ['step', 'deleteOnly'],
+] as const)('%s 审批删除按实际提交核实删除和补线，确认=%s', async (mode, approve) => {
   const store = createCanvasStore()
   store.applyTransaction(
     userEdit(
@@ -204,11 +214,14 @@ it.each([false, true])('审批删除时同一回执保留先前已经提交的�
     ),
   )
   store.setSelection(['c'])
-  const tools = [
+  const actions = [
     ['connect_elements', { connections: [{ fromId: 'a', toId: 'b' }] }],
     ['delete_elements', { elementIds: ['c'] }],
     ['delete_elements', { elementIds: ['a'] }],
   ] as const
+  const tools = approve === 'deleteOnly' ? actions.slice(1) : actions
+  const approvalId = approve === 'deleteOnly' ? 'call-0' : 'call-1'
+  const approved = approve === true || approve === 'deleteOnly'
   const delta = {
     tool_calls: tools.map(([name, input], index) => ({
       index,
@@ -219,50 +232,76 @@ it.each([false, true])('审批删除时同一回执保留先前已经提交的�
   }
   let requests = 0
   const { panelDeps } = createAppAssembly(store, {
-    runtimeProvider: createOpenAICompatibleProvider({
-      fetchImpl: async () => {
-        requests++
-        return new Response(
-          'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n',
-          { headers: { 'content-type': 'text/event-stream' } },
-        )
-      },
-    }),
+    runtimeProvider:
+      mode === 'converse'
+        ? createMockRuntimeProvider()
+        : createOpenAICompatibleProvider({
+            fetchImpl: async () => {
+              requests++
+              return new Response(
+                'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\ndata: [DONE]\n\n',
+                { headers: { 'content-type': 'text/event-stream' } },
+              )
+            },
+          }),
   })
+  if (mode === 'converse') {
+    const runtime = panelDeps.runtime as ScriptedRuntime
+    runtime.load(
+      tools.map(([toolName, input], index) => ({
+        kind: 'call',
+        call: { toolName, input, callId: 'call-' + index },
+      })),
+    )
+  }
   const harness = new AgentHarness({
     ...panelDeps,
-    maxSteps: 2,
-    approvalResolved: (id) => id === 'call-1',
-    executeTool: async (call, episode, signal) =>
-      call.callId === 'call-1' && !approve
-        ? {
-            ok: false,
-            code: 'execution_failed',
-            callId: call.callId,
-            toolName: call.toolName,
-            message: '已取消删除。',
-          }
-        : panelDeps.executeTool(call, episode, signal),
+    maxSteps: 3,
+    approvalResolved: (id) => id === approvalId,
+    executeTool: async (call, episode, signal) => {
+      if (call.callId !== approvalId || approved)
+        return panelDeps.executeTool(call, episode, signal)
+      const { callId, toolName } = call
+      if (approve === 'fake')
+        return {
+          ok: true,
+          callId,
+          toolName,
+          affectedIds: ['c'],
+          transaction: {
+            ...userEdit('never-committed', { kind: 'delete', elementId: 'c' }),
+            origin: 'agent',
+            episode,
+          },
+        }
+      return { ok: false, code: 'execution_failed', callId, toolName, message: '已取消删除。' }
+    },
   })
   const events = []
   for await (const e of harness.send('删除选中的草稿，并补齐连线')) events.push(e)
-  expect(requests).toBe(1)
+  expect(requests).toBe(mode === 'converse' ? 0 : 1)
   const { elements } = store.getDocument()
   expect(elements.a).toBeDefined()
-  expect(Boolean(elements.c)).toBe(!approve)
-  expect(Object.values(elements).filter((e) => e.type === 'connector')).toMatchObject([
-    { fromId: 'a', toId: 'b' },
-  ])
+  expect(Boolean(elements.c)).toBe(!approved)
+  expect(Object.values(elements).filter((e) => e.type === 'connector')).toMatchObject(
+    approve === 'deleteOnly' ? [] : [{ fromId: 'a', toId: 'b' }],
+  )
   const text = events
     .filter((e) => e.kind === 'text-delta')
     .map((e) => e.text)
     .join('')
   expect(events.filter((e) => e.kind === 'text-done')).toHaveLength(1)
-  expect(text).toContain(approve ? '已按确认删除' : '已取消删除')
-  expect(text).toContain('新增「需求 → 设计」')
-  expect(text).not.toContain('本轮未执行补线')
+  if (approve === 'fake') {
+    expect(text).toContain('未核实删除事务')
+    expect(text).not.toContain('已按确认删除')
+  } else expect(text).toContain(approve ? '已按确认删除' : '已取消删除')
+  if (approve === 'deleteOnly') expect(text).toContain('未执行补线')
+  else {
+    expect(text.match(/新增「需求 → 设计」/gu)).toHaveLength(1)
+    expect(text).not.toContain('未执行补线')
+  }
   expect(events.at(-1)).toMatchObject({
     kind: 'turn-finished',
-    stopReason: approve ? 'completed' : 'error',
+    stopReason: approved ? 'completed' : 'error',
   })
 })

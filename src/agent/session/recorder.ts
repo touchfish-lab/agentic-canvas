@@ -13,7 +13,10 @@ export class SessionRecorder implements HarnessPlugin {
   private readonly thinkingByTurn = new Map<string, string>()
   private readonly thinkingStartedAtByTurn = new Map<string, number>()
 
-  constructor(session: AgentSession) {
+  constructor(
+    session: AgentSession,
+    private readonly selection?: () => readonly string[],
+  ) {
     this.session = session
   }
 
@@ -84,7 +87,7 @@ export class SessionRecorder implements HarnessPlugin {
     )
       this.active = undefined
     switch (event.kind) {
-      case 'turn-started':
+      case 'turn-started': {
         // 重试沿用上一轮输入:再写一条 user 会让界面与 provider 历史都出现重复用户消息
         if (event.retry !== true) {
           this.session.append({
@@ -94,10 +97,18 @@ export class SessionRecorder implements HarnessPlugin {
             ...(event.mentionedIds === undefined ? {} : { mentionedIds: event.mentionedIds }),
             ...(event.images === undefined ? {} : { images: event.images }),
           })
-          // durable user message:刷新后仍能看到本轮用户意图
-          this.session.flush()
         }
+        // 与用户消息一起落盘。重试没有新消息，也要在首个上下文或工具事件前保存选区。
+        if (this.selection) {
+          this.session.append({
+            kind: 'selection',
+            turnId: event.turnId,
+            selectedIds: this.selection(),
+          })
+        }
+        this.session.flush()
         break
+      }
       case 'episode-started':
         this.session.append({
           kind: 'episode',
@@ -244,7 +255,7 @@ export class SessionRecorder implements HarnessPlugin {
           turnId: event.turnId,
           message: event.message,
           appliedTransactions: appliedTransactions(this.session.events(), event.turnId),
-          retryable: true,
+          retryable: event.retryable ?? true,
         })
         this.session.append({
           kind: 'turn',

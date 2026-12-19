@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { createEmptyCanvasDocument } from '../../src/shared/element'
 import {
-  SESSIONS_STORAGE_KEY,
   ensureRightDrawerOpen,
   expandEpisodeSummary,
   expandRecordDetails,
@@ -97,66 +96,47 @@ test.describe('F4 & F5 Agent 对话、原地回执与保护、中断恢复、审
   })
 
   test('@F4.5 未闭合中断轮次在刷新后自动收口恢复且面板可继续正常对话', async ({ page }) => {
-    const doc = createEmptyCanvasDocument({ id: 'canvas-Interrupted' })
-    await page.addInitScript(
-      ({ sessionsKey }) => {
-        if (window.sessionStorage.getItem('__interrupted_seeded__') === '1') return
-        window.sessionStorage.setItem('__interrupted_seeded__', '1')
-        const cid = 'canvas-interrupted'
-        window.localStorage.setItem(
-          sessionsKey,
-          JSON.stringify({
-            version: 1,
-            activeId: cid,
-            sessions: [
-              {
-                id: cid,
-                title: '中断恢复测试',
-                createdAt: 1_700_000_000_000,
-                updatedAt: 1_700_000_000_000,
-                document: {
-                  id: cid,
-                  schemaVersion: 1,
-                  title: '中断恢复测试',
-                  createdAt: 1_700_000_000_000,
-                  updatedAt: 1_700_000_000_000,
-                  elements: {},
-                },
-                transactions: [],
-              },
-            ],
-          }),
-        )
-        // 写入未闭合的 turn-started 与挂起 tool-started 事件，模拟刷新中断
-        window.localStorage.setItem(
-          `ac::agent::session::v1::${cid}`,
-          JSON.stringify([
-            {
-              kind: 'turn-started',
-              turnId: 'turn-dangling-1',
-              input: '上次未完成的生成请求',
-              at: 1_700_000_000_100,
-            },
-            {
-              kind: 'tool-started',
-              turnId: 'turn-dangling-1',
-              episode: 'ep-dangling-1',
-              call: { callId: 'call-dangling-1', toolName: 'create_elements', input: {} },
-              at: 1_700_000_000_200,
-            },
-          ]),
-        )
-      },
-      { sessionsKey: SESSIONS_STORAGE_KEY },
-    )
+    const doc = createEmptyCanvasDocument({ id: 'canvas-interrupted' })
+    await page.addInitScript(() => {
+      if (window.sessionStorage.getItem('__interrupted_seeded__') === '1') return
+      window.sessionStorage.setItem('__interrupted_seeded__', '1')
+      const cid = 'canvas-interrupted'
+      // 使用 SessionRecorder 实际落盘的事件，确保恢复测试能穿过存储层校验。
+      window.localStorage.setItem(
+        `ac::agent::session::v1::${cid}`,
+        JSON.stringify([
+          {
+            id: 'user-1',
+            kind: 'user',
+            turnId: 'turn-dangling-1',
+            text: '上次未完成的生成请求',
+            at: 1_700_000_000_100,
+          },
+          {
+            id: 'call-1',
+            kind: 'tool-call',
+            turnId: 'turn-dangling-1',
+            episode: 'ep-dangling-1',
+            call: { callId: 'call-dangling-1', toolName: 'create_elements', input: {} },
+            at: 1_700_000_000_200,
+          },
+        ]),
+      )
+    })
 
     await openSeededCanvasWorkspace(page, { canvasId: 'canvas-interrupted', document: doc })
+    await page.reload()
     await ensureRightDrawerOpen(page)
     await page.getByTestId('right-tab-agent').click()
+    const error = page.getByTestId('agent-error-bubble')
+    await expect(error).toHaveCount(1)
+    await expect(error).toContainText('上次生成已中断，本轮已应用 0 个事务')
+    await expect(error.getByRole('button', { name: '重试' })).toBeEnabled()
 
     // 恢复后可立即发送新指令完成建图，不被未闭合历史锁死
     await sendPromptInRightAgent(page, '生成示例流程图')
     await expect(page.locator('.canvas-frame svg g[data-element-id]')).toHaveCount(6)
+    await expect(error.getByRole('button', { name: '重试' })).toHaveCount(0)
   })
 
   test('@F5.1 @F5.2 操作日志来源筛选、字段级对比与人机混编按轮次定向撤回', async ({ page }) => {

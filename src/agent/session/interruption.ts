@@ -1,5 +1,6 @@
 import type { ToolCall, ToolExecutionSuccess } from '../../shared/tool-protocol'
 import { orderedFields } from '../toolInput'
+import { isElementIdList } from './storage'
 import type { AgentSessionEvent } from './types'
 
 // 工具参数来自 JSON。对象键顺序和调用编号可变，数组顺序必须保留。
@@ -67,16 +68,44 @@ function items(call: ToolCall) {
   }
 }
 
-type Reuse = ToolExecutionSuccess & { remaining?: ToolCall }
+type Reuse = {
+  result: ToolExecutionSuccess
+  remaining?: ToolCall
+  commitItems?: () => void
+}
 
-export function retryOutputs(events: readonly AgentSessionEvent[]) {
+function lastInstruction(events: readonly AgentSessionEvent[]) {
   let index = events.length - 1
   while (index >= 0) {
     const e = events[index]
     if (e?.kind === 'user' && !e.isSteer) break
     index--
   }
-  const saved = events.slice(Math.max(0, index)).flatMap((event) => {
+  return events.slice(Math.max(0, index))
+}
+
+// 只用每次尝试的初始选区。旧版本没有独立记录，回读该轮首份有效上下文。
+export function retrySelection(events: readonly AgentSessionEvent[]) {
+  const attempts = lastInstruction(events)
+  const selections = new Map<string, readonly string[]>()
+  for (const event of attempts) {
+    if (event.kind === 'selection') selections.set(event.turnId, event.selectedIds)
+    if (
+      event.kind === 'context' &&
+      !selections.has(event.turnId) &&
+      isElementIdList(event.selectedIds)
+    )
+      selections.set(event.turnId, event.selectedIds)
+  }
+  const original = attempts[0]
+  return {
+    ids: [...new Set([...selections.values()].flat())],
+    missing: original?.kind !== 'user' || !selections.has(original.turnId),
+  }
+}
+
+export function retryOutputs(events: readonly AgentSessionEvent[]) {
+  const saved = lastInstruction(events).flatMap((event) => {
     if (event.kind !== 'tool-result' || !event.result.ok || !event.result.transaction?.id) return []
     const result = event.result
     const output = result.output as { remaining?: ToolCall } | undefined
@@ -85,7 +114,10 @@ export function retryOutputs(events: readonly AgentSessionEvent[]) {
     return [{ key: signature(committed), result, batch, used: new Set<number>() }]
   })
   return (call: ToolCall): Reuse | undefined => {
-    const exact = saved.find((row) => row.key === signature(call) && !row.used.size)
+    const key = signature(call)
+    const exact = saved.find((row) => row.key === key && !row.used.size)
+    // 试算或实际执行失败后，模型会修正整批参数再发。成功前不消耗已提交的项。
+    const matches = new Map<(typeof saved)[number], Set<number>>()
     const ids: string[] = []
     let remaining: ToolCall | undefined
     if (exact) {
@@ -97,12 +129,14 @@ export function retryOutputs(events: readonly AgentSessionEvent[]) {
       const rest = batch.list.filter((_, i) => {
         for (const row of saved) {
           if (!row.batch || row.used.has(-1)) continue
+          const pending = matches.get(row) ?? new Set<number>()
           const pos = row.batch.keys.findIndex(
-            (key, j) => key === batch.keys[i] && !row.used.has(j),
+            (key, j) => key === batch.keys[i] && !row.used.has(j) && !pending.has(j),
           )
           const id = row.result.affectedIds[pos]
           if (pos < 0 || !id) continue
-          row.used.add(pos)
+          pending.add(pos)
+          matches.set(row, pending)
           ids.push(id)
           return false
         }
@@ -111,14 +145,23 @@ export function retryOutputs(events: readonly AgentSessionEvent[]) {
       if (!ids.length) return
       if (rest.length) remaining = { ...call, input: { ...call.input, [batch.key]: rest } }
     }
-    return {
+    const result: ToolExecutionSuccess = {
       ok: true,
       toolName: call.toolName,
       callId: call.callId,
       affectedIds: ids,
-      output: { replayedIds: ids, ...(remaining ? { remaining } : {}) },
-      ...(remaining ? { remaining } : {}),
+      output: { replayedIds: ids },
       summary: '此操作已在上次执行时提交，本次未重复写入。',
+    }
+    if (exact) return { result }
+    return {
+      result,
+      remaining,
+      commitItems() {
+        for (const [row, pending] of matches) {
+          for (const index of pending) row.used.add(index)
+        }
+      },
     }
   }
 }

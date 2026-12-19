@@ -8,6 +8,7 @@ import type {
 } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { ContextSnapshot } from '../context/types'
+import type { EditReceipt } from '../quality/edit-receipt'
 import type { ToolGuardResult } from '../quality/scene-routing'
 import type { StepPlanner } from '../runtime/step-planner'
 
@@ -118,7 +119,12 @@ export type HarnessEvent =
       readonly turnId: string
       readonly stopReason?: HarnessStopReason
     }
-  | { readonly kind: 'turn-failed'; readonly turnId: string; readonly message: string }
+  | {
+      readonly kind: 'turn-failed'
+      readonly turnId: string
+      readonly message: string
+      readonly retryable?: boolean
+    }
   | { readonly kind: 'turn-aborted'; readonly turnId: string }
   | {
       readonly kind: 'context-snapshot'
@@ -165,6 +171,10 @@ export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
   readonly approvalResolved?: (callId: string) => boolean
   readonly flowReceipt?: (episode: string) => string | undefined
+  /** 两个入口共用的真实提交凭据，分步入口仍由 Runtime 结算。 */
+  readonly editReceipt?: (
+    turnId: string,
+  ) => Pick<EditReceipt, 'settle' | 'hasNewConnector' | 'deletedIds'> | undefined
   readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */
   readonly executeTool: (

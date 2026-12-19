@@ -224,7 +224,7 @@ it('重试不重复创建时，新 episode 可用已提交结果的真实 ID更�
     input: JSON.parse(
       JSON.stringify(call.input).replace('tmp-assembly-retry', 'tmp-new'),
     ) as ToolCall['input'],
-  })
+  })?.result
   expect(prior?.transaction).toBeUndefined()
   expect(prior?.affectedIds).toEqual(first.affectedIds)
   const second = await panelDeps.executeTool(
@@ -289,7 +289,7 @@ it('路径和连线临时引用换名只复用一次，保留真实 ID', async (
     { id: 'entry', at: 1, kind: 'tool-result', turnId: 'old', call: original, result },
   ])
   const next = JSON.parse(JSON.stringify(original).replaceAll('tmp-', 'tmp-new-')) as ToolCall
-  expect(replay(next)?.output).toEqual({ replayedIds: result.affectedIds })
+  expect(replay(next)?.result.output).toEqual({ replayedIds: result.affectedIds })
   expect(replay(next)).toBeUndefined()
 })
 

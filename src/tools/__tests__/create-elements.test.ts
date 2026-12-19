@@ -392,6 +392,92 @@ describe('create_elements · dry-run(任务 2.3,spec:dry-run 不落库)', () => 
   })
 })
 
+it.each([
+  { style: {}, forward: true, backward: false },
+  { style: { arrowStart: true, arrowEnd: false }, forward: false, backward: true },
+  { style: { arrowStart: true }, forward: true, backward: true },
+  { style: { arrowEnd: false }, forward: true, backward: true },
+])('创建、更新同步按可见箭头高亮相邻节点间的连线 %j', async ({ style, forward, backward }) => {
+  const registry = createBuiltinToolRegistry()
+  const { ctx, tempIds } = setup()
+  const [start, end, edge] = validInput.elements
+  const highlightPath = ['tmp-box', 'tmp-title']
+  const create = call({ elements: [start, end, { ...edge, style }], highlightPath })
+  const plan = await registry.dryRun(create, ctx)
+  if (plan.kind !== 'plan') throw new Error('路径高亮预览失败')
+  const created = await registry.execute(create, ctx)
+  if (!created.ok) throw new Error(created.message)
+  const id = (tempId: string) => tempIds.bindings().get(tempId)!
+  const link = id('tmp-link')
+  const connector = ctx.store.getDocument().elements[link]
+  expect(connector).toMatchObject({
+    fromId: id('tmp-title'),
+    toId: id('tmp-box'),
+  })
+  expect(connector.style).toEqual(plan.plan.creates[2]!.data?.style)
+  expect(connector.style).toEqual({
+    arrowEnd: true,
+    ...style,
+    ...(backward && { stroke: '#147560', strokeWidth: 2.5 }),
+  })
+
+  const path = highlightPath.map(id)
+  for (const [nodes, matched] of [
+    [path, backward],
+    [[...path].reverse(), forward],
+  ] as const) {
+    const request = {
+      toolName: 'update_elements',
+      callId: 'highlight',
+      input: { updates: [], highlightPath: nodes },
+    }
+    const preview = await registry.dryRun(request, ctx)
+    if (preview.kind !== 'plan') throw new Error('更新高亮预览失败')
+    expect(preview.plan.updates.some((entry) => entry.id === link)).toBe(matched)
+    const result = await registry.execute(request, ctx)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.affectedIds.includes(link)).toBe(matched)
+  }
+})
+
+it('对阵图自动生成的无向边可以从决赛向前追溯并高亮指定支路', async () => {
+  const registry = createBuiltinToolRegistry()
+  const { ctx, store } = setup()
+  const elements = ['甲', '乙', '决赛'].map((text, i) => ({
+    kind: 'shape',
+    tempId: 'tmp-' + i,
+    text,
+  }))
+  const request = call({ layout: 'bracket', elements, highlightPath: ['tmp-2', 'tmp-0'] })
+  const result = await registry.execute(request, ctx)
+  if (!result.ok) throw new Error(result.message)
+  const [, , , first, second] = result.affectedIds
+  expect(store.getElements().get(first!)).toMatchObject({
+    style: { arrowEnd: false, stroke: '#147560', strokeWidth: 2.5 },
+  })
+  expect(store.getElements().get(second!)!.style).not.toHaveProperty('strokeWidth', 2.5)
+})
+
+it('同时更新箭头和路径时按更新后的方向高亮', async () => {
+  const registry = createBuiltinToolRegistry()
+  const { ctx, store } = setup()
+  const result = await registry.execute(call(validInput), ctx)
+  if (!result.ok) throw new Error(result.message)
+  const [a, b, edge] = result.affectedIds
+  const style = { arrowStart: true, arrowEnd: false, strokeStyle: 'dashed' }
+  const update = {
+    toolName: 'update_elements',
+    callId: 'reverse',
+    input: { updates: [{ elementId: edge, style }], highlightPath: [b, a] },
+  }
+  expect(await registry.execute(update, ctx)).toMatchObject({ ok: true })
+  expect(store.getElements().get(edge!)).toMatchObject({
+    fromId: a,
+    toId: b,
+    style: { ...style, stroke: '#147560', strokeWidth: 2.5 },
+  })
+})
+
 it('路线图高亮联动边与节点，试算不改变画布', async () => {
   const { ctx, store } = setup()
   const registry = createBuiltinToolRegistry()

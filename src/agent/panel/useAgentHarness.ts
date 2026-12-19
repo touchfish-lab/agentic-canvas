@@ -24,7 +24,12 @@ import {
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
 import { disposeSharedOcrProvider } from '../../canvas/visual/ocr'
-import { appliedTransactions, retryOutputs, stopMessage } from '../session/interruption'
+import {
+  appliedTransactions,
+  retryOutputs,
+  retrySelection,
+  stopMessage,
+} from '../session/interruption'
 import { SessionRecorder } from '../session/recorder'
 import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
@@ -37,23 +42,6 @@ import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry, PendingToolApprov
 
 const INPUT_SUMMARY_LIMIT = 120
 type ApprovalDecision = { approved: boolean; reason?: string }
-
-// 画布重开后选区可能清空。重试沿用同一条用户指令，之前各次尝试的原始选区仍需保护。
-function retrySelection(session: AgentSession): string[] {
-  const ids = new Set<string>()
-  const turns = new Set<string>()
-  for (const event of session.events()) {
-    if (event.kind === 'user' && !event.isSteer) {
-      ids.clear()
-      turns.clear()
-    } else if (event.kind === 'context' && !turns.has(event.turnId)) {
-      turns.add(event.turnId)
-      if (Array.isArray(event.selectedIds))
-        for (const id of event.selectedIds) if (typeof id === 'string') ids.add(id)
-    }
-  }
-  return [...ids]
-}
 
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'
@@ -274,13 +262,18 @@ export function useAgentHarness(
 
   const recorderRef = useRef<SessionRecorder | null>(null)
   const buildHarnessInstance = useCallback(() => {
-    const recorder = new SessionRecorder(session)
-    recorderRef.current = recorder
+    const currentDeps = depsRef.current
     let replay: ReturnType<typeof retryOutputs> | undefined
     const drafts = new TurnDrafts()
     let decidedCall: string | undefined
     let selectedEdges: ReadonlyMap<string, string> = new Map()
     let selected: ReadonlyMap<string, string> = new Map()
+    let missingOriginalSelection = false
+    const recorder = new SessionRecorder(
+      session,
+      currentDeps.selectionLabels ? () => [...selected.keys()] : undefined,
+    )
+    recorderRef.current = recorder
     const executeWithDeleteGuard = async (
       call: ToolCall,
       episode: string,
@@ -313,19 +306,37 @@ export function useAgentHarness(
       setLocked(false)
       const currentDeps = depsRef.current
       const prior = replay?.(call)
-      if (prior?.remaining) {
+      if (prior) {
+        if (!prior.commitItems) return prior.result
+        // 新旧项混排必须按原数组预检，否则删去历史项会掩盖重复标识并改变报错下标。
+        if (!currentDeps.dryRunTool) {
+          return {
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'execution_failed',
+            message: '无法预检完整重试批次，请只提交尚未执行的项',
+          }
+        }
+        const dry = await currentDeps.dryRunTool(call, episode)
+        if (stopped() || !lock.snapshot().owned) return cancelled()
+        if (dry.kind === 'error') return dry.error
+        if (!prior.remaining) {
+          prior.commitItems()
+          return prior.result
+        }
         const fresh = await drafts.execute(currentDeps, prior.remaining, episode, null, signal)
         if (!fresh.ok) return fresh
+        prior.commitItems()
         return {
           ...fresh,
           output: {
             ...(typeof fresh.output === 'object' ? fresh.output : {}),
-            replayedIds: prior.affectedIds,
+            replayedIds: prior.result.affectedIds,
             remaining: prior.remaining,
           },
         }
       }
-      if (prior) return prior
       let plan: PlannedChanges | null = null
       if (call.toolName === 'delete_elements') {
         if (currentDeps.dryRunTool !== undefined) {
@@ -337,6 +348,7 @@ export function useAgentHarness(
           }
           plan = dry.plan
         } else if (
+          missingOriginalSelection ||
           selected.size ||
           selectedEdges.size ||
           shouldRequireDestructiveDeleteConfirm(call)
@@ -360,7 +372,7 @@ export function useAgentHarness(
           plan?.deletes.flatMap(({ id }) =>
             selectedEdges.has(id) ? [selectedEdges.get(id)!] : [],
           ) ?? []
-        const protectedTargets = names.length > 0 || edges.length > 0
+        const protectedTargets = missingOriginalSelection || names.length > 0 || edges.length > 0
         if (
           plan !== null &&
           (protectedTargets || drafts.requiresApproval(currentDeps, call, episode, plan))
@@ -400,7 +412,10 @@ export function useAgentHarness(
                   (edges.length
                     ? '涉及选区关联线 ' + edges.length + ' 条：' + edges.join('、') + '。'
                     : '') +
-                  '删除会改变原选区或断开已有连接，需先确认。30 秒未确认将取消'
+                  (missingOriginalSelection
+                    ? '旧会话缺少原选区记录，请先核对本次删除范围。'
+                    : '删除会改变原选区或断开已有连接，需先确认。') +
+                  '30 秒未确认将取消'
                 : undefined,
             })
           })
@@ -461,11 +476,11 @@ export function useAgentHarness(
         (event): event is Extract<typeof event, { readonly kind: 'user' }> =>
           event.kind === 'user' && event.isSteer !== true,
       )
-    const currentDeps = depsRef.current
     return new AgentHarness({
       runtime: currentDeps.runtime,
       localPlan: currentDeps.localPlan,
       flowReceipt: currentDeps.flowReceipt,
+      editReceipt: currentDeps.editReceipt,
       approvalResolved: (callId) => decidedCall === callId,
       executeTool: executeWithDeleteGuard,
       ...(lastUser === undefined
@@ -494,24 +509,25 @@ export function useAgentHarness(
         : { maxConsecutiveToolErrors: currentDeps.maxConsecutiveToolErrors }),
       plugins: [
         drafts,
-        recorder,
         {
-          name: 'retry-output-cache',
+          name: 'turn-protection',
           onEvent(event) {
-            if (event.kind === 'turn-started')
-              replay = event.retry ? retryOutputs(session.events()) : undefined
+            if (event.kind !== 'turn-started') return
+            decidedCall = undefined
+            const previous = event.retry ? session.events() : undefined
+            replay = previous && retryOutputs(previous)
+            const protection = previous && retrySelection(previous)
+            missingOriginalSelection = protection?.missing === true
+            selectedEdges = currentDeps.selectionEdges?.(protection?.ids) ?? new Map()
+            selected = currentDeps.selectionLabels?.(protection?.ids) ?? new Map()
           },
         },
+        recorder,
         {
           name: 'composer-submission',
           onEvent(event) {
             // 与用户消息写入同步，避免首轮抽屉晚于画布进入运行态才接管输入。
-            if (event.kind !== 'turn-started') return
-            decidedCall = undefined
-            const protectedIds = event.retry ? retrySelection(session) : undefined
-            selectedEdges = currentDeps.selectionEdges?.(protectedIds) ?? new Map()
-            selected = currentDeps.selectionLabels?.(protectedIds) ?? new Map()
-            if (event.retry) return
+            if (event.kind !== 'turn-started' || event.retry) return
             const started = onStartedRef.current
             onStartedRef.current = undefined
             started?.()
@@ -811,7 +827,7 @@ export function useAgentHarness(
               turnId: event.turnId,
               message: event.message,
               appliedTransactions: appliedTransactions(session.events(), event.turnId),
-              retryable: true,
+              retryable: event.retryable ?? true,
             },
           ])
           setRecords((prev) => closeRunningRecords(prev, '本轮失败,该工具调用没有产生结果'))

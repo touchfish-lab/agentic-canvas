@@ -443,7 +443,42 @@ describe('arrange_elements', () => {
     }
   })
 
-  it.each(['环路', '孤立节点', '双向边', '其他卡片'])(
+  it.each(['layered-lr', 'layered-tb'])(
+    '%s 按反向箭头排出 A 到 B 到 C，保留端点和锚点',
+    async (layout) => {
+      const horizontal = layout === 'layered-lr'
+      const axis = horizontal ? 'x' : 'y'
+      const a = shape('a', 440, 440)
+      const b = shape('b', 240, 240)
+      const c = shape('c', 40, 40)
+      const ab = {
+        ...buildConnectorElement(
+          b,
+          a,
+          horizontal ? 'left' : 'top',
+          horizontal ? 'right' : 'bottom',
+        ),
+        style: { arrowStart: true, arrowEnd: false },
+      }
+      const bc = buildConnectorElement(b, c, 'auto', 'auto')
+      const { registry, store, ctx } = setup([a, b, c, ab, bc])
+      const request = call(layout, { elementIds: ['b', 'c', 'a'] })
+      const preview = await registry.dryRun(request, ctx)
+      if (preview.kind !== 'plan') throw new Error('仅起点有箭头的边应可分层')
+      const result = await registry.execute(request, ctx)
+      if (!result.ok) throw new Error(result.message)
+      const { elements } = store.getDocument()
+      for (const update of preview.plan.updates)
+        expect(elements[update.id]!.position).toEqual(update.data?.position)
+      expect(elements.a!.position[axis]).toBeLessThan(elements.b!.position[axis])
+      expect(elements.b!.position[axis]).toBeLessThan(elements.c!.position[axis])
+      expect(elements[ab.id]).toEqual(ab)
+      expect(elements[bc.id]).toEqual(bc)
+      expect(await registry.execute(request, ctx)).toMatchObject({ ok: true, affectedIds: [] })
+    },
+  )
+
+  it.each(['环路', '孤立节点', '双向边', '无向边', '其他卡片'])(
     '分层重排遇到%s时预览与执行同时拒绝',
     async (reason) => {
       const a = shape('a', 0, 100)
@@ -453,6 +488,7 @@ describe('arrange_elements', () => {
       if (reason !== '孤立节点') seed.push(ab)
       if (reason === '环路') seed.push(buildConnectorElement(b, a, 'auto', 'auto'))
       if (reason === '双向边') seed[2] = { ...ab, style: { arrowStart: true, arrowEnd: true } }
+      if (reason === '无向边') seed[2] = { ...ab, style: { arrowEnd: false } }
       if (reason === '其他卡片') seed.push(shape('障碍', 220, 100))
       const { registry, store, ctx } = setup(seed)
       const before = store.getDocument()

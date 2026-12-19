@@ -5,10 +5,11 @@ import {
   reserveRows,
 } from '../../canvas/layout/spatial'
 import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
-import { domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
+import { connectorOnPath } from '../../canvas/layout/connectorDirection'
+import { domainEndArrow, domainLinks, isDomain, emphasis } from '../../canvas/layout/domain'
 import { fitCard, normalizeLabel } from '../../canvas/layout/measure'
 import { placeLocalNotes } from '../insights/localNotes'
-import { connectionSignature } from './connect-elements'
+import { arrowProperties, connectionSignature } from './connect-elements'
 import {
   flowConnectorConflict,
   planInsertion,
@@ -25,7 +26,7 @@ import {
  * 后续真实执行会重新分配,两者不保证一致)。
  *
  * 元素负载对齐 A 线 CanvasElement(id/type/position/size/text/style/shapeKind/fromId/toId),
- * 其中 style 始终写入(缺省空对象),shape 始终写入 shapeKind(缺省 rectangle);
+ * 其中 style 始终写入，连线补齐默认方向，shape 始终写入 shapeKind(缺省 rectangle)；
  * HLC 使用 shared/transaction 的标准实现。
  */
 
@@ -208,12 +209,13 @@ export const createElementsTool: ToolDefinition = {
             },
             style: {
               type: 'object',
+              properties: arrowProperties,
               description:
-                '可选样式键值(如 fill/stroke/color/fontSize/fontWeight/borderRadius/pathStyle:"bezier"/arrowEnd 等；缺省为空对象)',
+                '可选样式键值，如 fill/stroke/color/fontSize/fontWeight/borderRadius/pathStyle:"bezier"。连线默认 arrowEnd=true（非流程的 bracket、swimlane 默认 false），反向需设置 arrowStart=true、arrowEnd=false。',
             },
           },
           required: ['kind', 'tempId'],
-          if: { properties: { kind: { enum: ['connector'] } } },
+          if: { required: ['kind'], properties: { kind: { enum: ['connector'] } } },
           then: { required: ['fromTempId', 'toTempId'] },
           else: { required: ['text'] },
           additionalProperties: false,
@@ -545,6 +547,7 @@ function parseAndValidate(
   }
 
   const isFlow = rawElements.some((item) => isPlainObject(item) && item.flowRole !== undefined)
+  const domainDefault = !isDomain(layout) || domainEndArrow(layout)
   // 连线端点引用:先收集整批定义，再解析引用，兼容先收到入边的流式预览
   const byTempId = new Map(drafts.map((draft) => [draft.tempId, draft]))
   const connections = new Set<string>()
@@ -553,10 +556,8 @@ function parseAndValidate(
     if (draft.kind !== 'connector') {
       continue
     }
-    if (isFlow) {
-      draft.style.arrowEnd ??= true
-      draft.style.stroke ??= '#607D99'
-    }
+    draft.style.arrowEnd ??= isFlow || domainDefault
+    if (isFlow) draft.style.stroke ??= '#607D99'
     for (const field of ['fromTempId', 'toTempId'] as const) {
       const ref = draft[field]
       if (ref === undefined) {
@@ -660,7 +661,11 @@ function parseAndValidate(
     for (const d of drafts) {
       if (
         d.kind === 'connector'
-          ? path.some((id, i) => id === d.fromTempId && path[i + 1] === d.toTempId)
+          ? connectorOnPath(path, {
+              fromId: d.fromTempId!,
+              toId: d.toTempId!,
+              style: { arrowEnd: domainDefault, ...d.style },
+            })
           : path.includes(d.tempId)
       )
         Object.assign(d.style, emphasis)

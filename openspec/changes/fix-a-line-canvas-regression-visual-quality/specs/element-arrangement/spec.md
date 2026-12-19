@@ -1,13 +1,8 @@
-## MODIFIED Requirements
+## ADDED Requirements
 
-### Requirement: 自动整理
+### Requirement: 整理时的分层与空间边界
 
 系统必须（MUST）提供 `arrange_elements`，支持 grid、row、column、layered-lr 和 layered-tb，只修改位置，并作为一条可撤销事务提交。普通网格、行列和显式分层在标准安全区内排布，超出可容纳宽高时允许向右、向下扩展，不能压缩或重叠。已有分区的默认网格保留分区位置和标题净空。
-
-#### Scenario: 整理 4 个图形
-
-- **WHEN** 用户要求把 4 个选中图形排成 2×2
-- **THEN** 4 个元素位置不重叠并落在安全区，事务包含 4 个 update
 
 #### Scenario: 局部行列和网格整理时保留外部空间
 
@@ -23,8 +18,6 @@
 
 - **WHEN** 横向或纵向分层的原选区上、下方有独占一行的固定标题或说明（标准安全区及向右扩展后的排版区左右各扩 24px 范围内，无连线的自由文本或图形）
 - **THEN** 整组与固定行之间 MUST 至少留出 24px。安全起点与上下固定行留白不可同时满足时，在预览和执行中按 /elementIds 拒绝，保留原图
-
-## ADDED Requirements
 
 ### Requirement: 追加旁路后按现有依赖排列节点
 

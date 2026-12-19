@@ -9,6 +9,7 @@ import { createBuiltinToolRegistry } from '../../src/tools/builtin'
 import { inspectCanvasDocument } from '../../src/tools/insights/rule-engine'
 import { createTempIdScope } from '../../src/tools/temp-id'
 import { ganttFixture } from '../../src/canvas/layout/__tests__/ganttFixture'
+import { timelinePhases } from '../../src/canvas/layout/__tests__/timelineFixture'
 import {
   ensureRightDrawerOpen,
   openBlankCanvasWorkspace,
@@ -437,47 +438,47 @@ test('V3新增08 调岗后增长团队只归属 CPO，同级节点对齐', async
 })
 
 test('V3新增11 十二个事件按实际阶段分栏，脚注与标题不相交', async ({ page }, info) => {
-  const events = [
-    ['1956', '达特茅斯会议提出人工智能研究议程'],
-    ['1958', 'LISP 语言诞生'],
-    ['1972', '专家系统 MYCIN 开始研发'],
-    ['1986', '反向传播推动多层网络训练'],
-    ['1997', '深蓝击败国际象棋世界冠军'],
-    ['2006', '深度信念网络推动深度学习复兴'],
-    ['2012', 'AlexNet 刷新图像识别纪录'],
-    ['2016', 'AlphaGo 战胜李世石'],
-    ['2017', 'Transformer 引入自注意力架构'],
-    ['2020', 'GPT-3 展示少样本学习能力'],
-    ['2022', '对话式模型进入大众视野'],
-    ['2025', '推理模型拓展复杂任务应用'],
-  ].map(([year, detail], i) => ({
-    year,
-    detail,
-    // 原场景分组为 5/3/4，按事件均分会把 1997 年错误地放在第二组。
-    phase: i < 5 ? '符号主义' : i < 8 ? '连接主义复兴' : '大模型时代',
-  }))
-  const labels = await render(page, {
+  const initial = {
     template: 'timeline',
     title: '人工智能发展里程碑',
     subtitle: '1956 — 2025',
-    events,
+    events: timelinePhases.flatMap(({ events }) => events),
     note: '资料来源 · 历年公开论文与研究记录',
+  }
+  // 第二轮为原有事件加阶段，覆盖 create_scene 后 reflow_scene 的分组变化。
+  const labels = await render(page, initial, {
+    ...initial,
+    events: timelinePhases.flatMap(({ phase, events }) =>
+      events.map((event) => ({ ...event, phase })),
+    ),
   })
   await expect(labels).toHaveCount(30)
   // 在同一动画帧内读取全部边界，避免适应视图时跨帧取样产生偏差。
   const bounds = await labels.evaluateAll((items) =>
     Object.fromEntries(
       items.map((item) => {
-        const { left, right } = item.getBoundingClientRect()
-        return [item.textContent!, { left, right }]
+        const { left, right, top, bottom } = item.getBoundingClientRect()
+        return [item.textContent!, { left, right, top, bottom }]
       }),
     ),
   )
-  for (const { phase, year, detail } of events) {
-    for (const label of [year, detail]) {
-      expect(bounds[label!]!.left).toBeGreaterThan(bounds[phase]!.left)
-      expect(bounds[label!]!.right).toBeLessThan(bounds[phase]!.right)
+  expect(bounds[initial.title].bottom).toBeLessThanOrEqual(bounds[initial.subtitle].top)
+  let previousRight = -Infinity
+  for (const { phase, events } of timelinePhases) {
+    const header = bounds[phase]
+    expect(header.top).toBeGreaterThanOrEqual(bounds[initial.subtitle].bottom)
+    expect(header.left).toBeGreaterThan(previousRight)
+    previousRight = header.right
+    let previousBottom = header.bottom
+    for (const { year, detail } of events) {
+      for (const label of [year, detail]) {
+        expect(bounds[label].left, label).toBeGreaterThan(header.left)
+        expect(bounds[label].right, label).toBeLessThan(header.right)
+        expect(bounds[label].top, label).toBeGreaterThanOrEqual(previousBottom)
+        previousBottom = bounds[label].bottom
+      }
     }
+    expect(previousBottom).toBeLessThan(bounds[initial.note].top)
   }
   await expectUnobstructed(page, '.canvas-minimap', '.canvas-command-bar.is-docked')
   await page.keyboard.press('Control+a')

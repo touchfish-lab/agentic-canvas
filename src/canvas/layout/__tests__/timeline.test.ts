@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { TimelineSpec } from '../types'
 import { layoutTimeline } from '../timeline'
 import { validateSceneLayout, validateSceneSpec } from '../validate'
+import { timelinePhases } from './timelineFixture'
 
 const spec: TimelineSpec = {
   template: 'timeline',
@@ -139,6 +140,62 @@ describe('timeline 布局', () => {
     )
     expect(layout.height).toBeGreaterThan(800)
     expect(validateSceneLayout(layout)).toEqual({ ok: true })
+  })
+
+  it.each([
+    {
+      source: 'V3新增11 原始阶段',
+      events: timelinePhases.flatMap(({ phase, events }) =>
+        events.map((event) => ({ ...event, phase })),
+      ),
+      years: [
+        [1956, 1958, 1966, 1986, 1997],
+        [2006, 2012, 2016],
+        [2017, 2020, 2022, 2025],
+      ],
+    },
+    {
+      source: '#372 等长阶段',
+      years: [
+        [1956, 1958, 1966, 1972],
+        [1986, 1997, 2006, 2012],
+        [2017, 2020, 2022, 2025],
+      ],
+    },
+    {
+      source: '#368 第二轮分段',
+      years: [
+        [1956, 1958, 1980],
+        [1986, 1997, 2012, 2016],
+        [2017, 2020, 2022, 2024, 2025],
+      ],
+    },
+  ])('$source 按事件所属阶段分栏并匹配标题色', ({ years, events: original }) => {
+    const events =
+      original ??
+      years.flatMap((group, i) =>
+        group.map((year) => ({
+          year: String(year),
+          detail: '进展',
+          phase: timelinePhases[i].phase,
+        })),
+      )
+    const layout = layoutTimeline({ template: 'timeline', title: '人工智能发展史', events })
+    expect(validateSceneLayout(layout)).toEqual({ ok: true })
+    const headers = layout.elements.filter((el) => el.type === 'shape').filter((el) => el.text)
+    expect(headers.map((el) => el.text)).toEqual(timelinePhases.map(({ phase }) => phase))
+    expect(new Set(headers.map((el) => el.style.fill)).size).toBe(3)
+    const labels = layout.elements.filter((el) => el.type === 'text')
+    for (const [i, header] of headers.entries()) {
+      const column = labels
+        .filter((el) => el.style.color === header.style.fill)
+        .sort((a, b) => a.position.y - b.position.y)
+      expect(column.map((el) => Number(el.text))).toEqual(years[i])
+      for (const el of column) {
+        expect(el.position.x).toBeGreaterThan(header.position.x)
+        expect(el.position.x + el.size.width).toBeLessThan(header.position.x + header.size.width)
+      }
+    }
   })
 
   it.each([1, 2, 7, 24, 25])('校验 %i 个独立阶段的事件数与色带', (length) => {

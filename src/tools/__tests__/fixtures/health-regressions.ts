@@ -1,6 +1,7 @@
 /** #362 原始场景及截图见 evidence/szzk-regression-20261216（92986d45）。
  * 按原图复建相对位置、端点、分支与容器，尺寸归一化，忽略工具栏及与规则无关的装饰文本。
  */
+import { timelinePhases } from '../../../canvas/layout/__tests__/timelineFixture'
 import {
   createEmptyCanvasDocument,
   type CanvasDocument,
@@ -132,25 +133,18 @@ export const regressions: {
   { name: 'V3新增12', elements: loginFlow('最多重试 5 次'), expected: [] },
   {
     name: 'V3新增11',
-    elements: [
-      { name: '符号主义', years: [1956, 1958, 1972, 1986, 1997], x: 40 },
-      { name: '连接主义复兴', years: [2006, 2012, 2016], x: 1050 },
-      { name: '大模型时代', years: [2017, 2020, 2022, 2025], x: 1680 },
-    ].flatMap(({ name, years, x }, i) => {
+    elements: timelinePhases.flatMap(({ phase, events }, i) => {
+      const x = [40, 1050, 1680][i]
       return [
         {
-          ...makeShape('frame' + i, name, x, 40),
-          size: { width: 40 + years.length * 190, height: 200 },
-          style: { fill: ['#dce7ff', '#dbf8f5', '#ffeec9'][i]! },
+          ...makeShape('frame' + i, phase, x, 40),
+          size: { width: 40 + events.length * 190, height: 300 },
+          style: { fill: ['#dce7ff', '#dbf8f5', '#ffeec9'][i] },
         },
-        ...years.map((year, j) =>
-          makeShape(
-            i + '-' + j,
-            year + (year === 1997 ? ' 深蓝取胜' : ' 里程碑'),
-            x + 30 + j * 190,
-            120,
-          ),
-        ),
+        ...events.flatMap(({ year, detail }, j) => [
+          makeShape('year-' + year, year, x + 30 + j * 190, 120),
+          makeShape('detail-' + year, detail, x + 30 + j * 190, 220),
+        ]),
       ]
     }),
     expected: [],

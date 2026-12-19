@@ -29,6 +29,17 @@ export function directedConnectors(elements: readonly CanvasElement[]) {
   return edges
 }
 
+/** 沿可见箭头高亮相邻节点间的边，无向、双向连线允许从两端经过。 */
+export function connectorOnPath(path: readonly string[], link: Link): boolean {
+  const directed = directedConnector(link)
+  const { fromId, toId } = directed ?? link
+  return path.some(
+    (id, i) =>
+      (id === fromId && path[i + 1] === toId) ||
+      (!directed && id === toId && path[i + 1] === fromId),
+  )
+}
+
 export function connectorLabel(
   el: ConnectorElement,
   name: (id: string) => string,
