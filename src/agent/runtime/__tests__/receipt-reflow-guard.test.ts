@@ -41,6 +41,7 @@ function setup() {
     prompt: string,
     steps: (string | ToolCall)[],
     steer?: 'beforeUpdate' | 'duringReflow',
+    beforeUpdateText = '暂时不要重排',
   ) {
     replies.push(...steps)
     const harness = new AgentHarness({
@@ -58,7 +59,7 @@ function setup() {
       if (event.kind === 'text-delta') text += event.text
       if (event.kind === 'tool-finished') results.push(event.result)
       if (event.kind === 'tool-started' && steer === 'beforeUpdate' && !results.length)
-        expect(harness.steer('暂时不要重排')).toBe(true)
+        expect(harness.steer(beforeUpdateText)).toBe(true)
     }
     return { text, requests, results, transactions: store.getSnapshot().transactions.length }
   }
@@ -98,7 +99,12 @@ async function sceneSetup(mock = false) {
       updates: [{ elementId: children.find((c) => c.type === 'shape')!.id, text: '越界改图' }],
     },
   }
-  return { run, deps, update, reflow, editChild, expectConfigOnly }
+  const mixed = {
+    ...update,
+    callId: 'mixed',
+    input: { updates: [...update.input.updates, ...editChild.input.updates] },
+  }
+  return { store, run, deps, update, reflow, editChild, mixed, expectConfigOnly }
 }
 
 it.each([
@@ -138,18 +144,20 @@ it.each(['initial', 'beforeUpdate', 'duringReflow'] as const)(
   },
 )
 
-it('非分步入口遵守禁令，手动重排仍然可用', async () => {
-  const { deps, update, reflow, editChild, expectConfigOnly } = await sceneSetup(true)
+it('非分步入口拒绝夹带子卡的配置修改，手动重排仍然可用', async () => {
+  const { deps, update, reflow, editChild, mixed, expectConfigOnly } = await sceneSetup(true)
   const runtime = deps.runtime as ScriptedRuntime
   runtime.load([
+    { kind: 'call', call: mixed },
     { kind: 'call', call: update },
     { kind: 'call', call: editChild },
     { kind: 'call', call: reflow },
   ])
   const results = []
-  for await (const event of new AgentHarness(deps).send('只修改场景配置'))
+  for await (const event of new AgentHarness(deps).send('只修改场景配置，保持图面不变'))
     if (event.kind === 'tool-finished') results.push(event.result)
   expect(results).toMatchObject([
+    { ok: false, toolName: 'update_elements' },
     { ok: true },
     { ok: false, toolName: 'update_elements' },
     { ok: false, toolName: 'reflow_scene' },
@@ -158,18 +166,56 @@ it('非分步入口遵守禁令，手动重排仍然可用', async () => {
   expect((await deps.executeTool(reflow, 'manual')).ok).toBe(true)
 })
 
-it('只改配置时拒绝直接更新子节点，混合事务也不能部分写入', async () => {
-  const { run, update, editChild, expectConfigOnly } = await sceneSetup()
-  const mixed = {
-    ...update,
-    callId: 'mixed',
-    input: { updates: [...update.input.updates, ...editChild.input.updates] },
-  }
-  const out = await run('只更新场景配置', [mixed, update, editChild, '完成。'])
+it.each([
+  ['只更新场景配置', undefined],
+  ['只修改场景配置，保持图面不变', undefined],
+  ['仅更新场景配置，所有卡片保持原样', undefined],
+  ['只改配置，把图面保持不变', undefined],
+  ['仅更新场景配置，汇报线保持原样', undefined],
+  ['修改场景配置', 'beforeUpdate'],
+] as const)('拒绝混入配置的子卡编辑和单独改图 %s', async (prompt, steer) => {
+  const { run, update, editChild, mixed, expectConfigOnly } = await sceneSetup()
+  const out = await run(prompt, [mixed, update, editChild, '完成。'], steer)
   expect(out.results).toMatchObject([{ ok: false }, { ok: true }, { ok: false }])
   expect(out.text).toContain('图面未更新')
   expectConfigOnly()
 })
+
+it.each([
+  ['修改场景配置，把预算改为 2000', '暂时不要重排', true],
+  ['修改场景配置', '暂时不要重排，把预算改为 2000', true],
+  ['把预算改为 2000，暂时不要重排', '另外修改场景配置', true],
+  ['把预算改为 2000', '修改场景配置，暂时不要重排', true],
+  ['把预算改为 2000，暂时不要重排', '只修改场景配置', false],
+] as const)(
+  '配置编辑与重排禁令按本轮授权决定预算能否修改 %s → %s',
+  async (prompt, steer, allowed) => {
+    const { store, deps, run, update, reflow } = await sceneSetup()
+    const card = {
+      kind: 'text',
+      tempId: 'tmp-budget',
+      text: '预算 1000',
+      position: { x: -600, y: -600 },
+      size: { width: 180, height: 60 },
+    }
+    const seed = await deps.executeTool(
+      { toolName: 'create_elements', callId: 'budget', input: { elements: [card] } },
+      'manual',
+    )
+    if (!seed.ok) throw new Error(seed.message)
+    const elementId = seed.affectedIds[0]!
+    const budget = {
+      toolName: 'update_elements',
+      callId: 'amount',
+      input: { updates: [{ elementId, text: '预算 2000' }] },
+    }
+    const out = await run(prompt, [update, budget, reflow, '完成。'], 'beforeUpdate', steer)
+    expect(out.results).toMatchObject([{ ok: true }, { ok: allowed }, { ok: false }])
+    expect(store.getDocument().elements[elementId]).toMatchObject({
+      text: allowed ? '预算 2000' : '预算 1000',
+    })
+  },
+)
 
 it('仅禁止重排时仍可按要求原位修改卡片文字', async () => {
   const { run, editChild } = await sceneSetup()
@@ -225,6 +271,9 @@ it.each([
   '请问需要哪几个人？',
   '需要几名负责人？',
   '项目计划何日启动？',
+  '项目开始日期定在 2026-01-01 可以吗？',
+  '2027年1月1日启动可以吗？',
+  '明天开始合适吗？',
   '请问项目开始时间是？',
   '项目由谁负责？',
   '项目要放在哪里？',

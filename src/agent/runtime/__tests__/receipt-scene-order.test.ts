@@ -118,6 +118,9 @@ it('按图形文字和连线路径的实际渲染字段判断图面变化', () =
     sceneChanged('scene', { item }, { item: { ...item, style: { ...item.style, ...style } } }, [
       'item',
     ])
+  const background = { ...shape, text: '' }
+  expect(changed(background, { fontWeight: 700, textAlign: 'right', color: '#f00' })).toBe(false)
+  expect(changed(background, { fill: '#f00' })).toBe(true)
   expect(changed(shape, { fontWeight: 700 })).toBe(true)
   expect(changed(shape, { textAlign: 'right' })).toBe(true)
   expect(changed(connector, { pathStyle: 'bezier' })).toBe(true)

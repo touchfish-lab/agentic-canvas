@@ -111,7 +111,7 @@ type Clause =
   | { kind: 'wait' | 'protect' | 'query' | 'guidance' | 'description' }
   | { kind: 'forbid'; subject: string; protect?: boolean }
   | { kind: 'command'; subject: string; separate?: boolean }
-  | { kind: 'edit'; subject: string; revision?: boolean }
+  | { kind: 'edit'; subject: string; revision?: boolean; implicit?: boolean }
 
 // 否定约束作用于对象。没有局部对象时禁止整轮提交，不能从另外一句推断已获同意。
 const modifiers = [
@@ -255,7 +255,10 @@ function classifyClause(raw: string, question: boolean): Clause {
     )
   )
     return { kind: 'query' }
-  return canvasTerm.test(body) ? { kind: 'edit', subject: body } : { kind: 'description' }
+  // 仅提及画布对象也需要核验回执，但不能据此推断另有写入目标。
+  return canvasTerm.test(body)
+    ? { kind: 'edit', subject: body, implicit: true }
+    : { kind: 'description' }
 }
 
 // 只把紧接配置编辑或独立成句的重排动作视为授权，不能从“等需要时再重排”中截取动词。
@@ -281,7 +284,13 @@ export function planRequest(input: string) {
     c.kind === 'forbid' && c.protect && c.subject ? [c.subject] : [],
   )
   const edits = clauses.filter((c) => c.kind === 'edit' || c.kind === 'command')
-  const configs = edits.filter((c) => configEdit.test(c.subject))
+  const editsConfig = edits.some((c) => configEdit.test(c.subject))
+  const independentEdit = edits.some((c) => {
+    if (configEdit.test(c.subject)) return false
+    if (c.kind === 'command') return true
+    // “把图面保持不变”等分句也能命中宽泛的编辑动词，不能借此扩大配置授权。
+    return !c.implicit && !/(?:保持|维持).*(?:不变|原样|原状)/u.test(c.subject)
+  })
   // “先只改配置，然后重排”限定的是第一步。引用、咨询和等待确认均不能授权下一步。
   const limited = clauses.findIndex(
     (c) => c.kind === 'edit' && /^[只仅]/u.test(c.subject) && configEdit.test(c.subject),
@@ -292,7 +301,9 @@ export function planRequest(input: string) {
     intent: resolveIntent(clauses),
     protectedSubjects,
     forbidReflow,
-    configOnly: forbidReflow && configs.length > 0 && configs.length === edits.length,
+    editsConfig,
+    restrictToConfig: limited >= 0 && !explicitReflow && !independentEdit,
+    independentEdit,
     onlyReflowBan: forbidReflow && clauses.every(bansReflow),
   }
 }
@@ -335,14 +346,29 @@ function claimsAction(text: string) {
 const clarificationPrefix = /^请(?:问|告诉我|确认|提供|补充|说明|给出|指定|明确)[，,。]?$/u
 
 // “项目什么时候完成？”问的是时间。已然声明由 isClarification 单独排除。
-const dateQuestion =
-  /(?:哪[天日年月]|几[年月日号点]|何[时日年月]|什么时候|什么(?:日期|时间)|(?:日期|时间)是).*[？?]$/u
+function dateQuestion(s: string) {
+  if (!/[？?]$/u.test(s)) return false
+  if (
+    /哪[天日年月]|几[年月日号点]|何[时日年月]|什么时候|什么(?:日期|时间)|(?:日期|时间)是/u.test(s)
+  )
+    return true
+  // 模型给出了候选日期，仍需等用户确认。
+  return (
+    /日期|时间|[今明后]天|\d{1,2}月\d{1,2}[日号]|\d{4}[-/]\d{1,2}[-/]\d{1,2}/u.test(s) &&
+    /(?:吗|么|可否|合适|可以|行)[？?]$/u.test(s)
+  )
+}
 
 // 人数矛盾时不转述未经证实的增减方向，独立的时间、金额、位置等问题仍需用户回答。
 export function independentQuestion(s: string) {
-  if (/人数|名额|部门|员工|[增减裁删]|人[？?]/u.test(s)) return false
+  if (
+    /人数|名额|员工|[增减裁删]|移除|调离|调出|缩编|人[？?]|[\d零一二两三四五六七八九十百千万几多]\s*[个名位]?\s*人/u.test(
+      s,
+    )
+  )
+    return false
   return (
-    dateQuestion.test(s) ||
+    dateQuestion(s) ||
     /^(?:请问|请确认)?(?:项目)?(?:预算|金额|时间|日期|位置|开始日期|截止日期)(?:是|要|改|定|放|设|为|在|应|有)/u.test(
       s,
     )
@@ -365,7 +391,7 @@ export function isClarification(s: string) {
     if (stem.startsWith('已决定')) s = stem.slice('已决定'.length) + '？'
   }
   if (s.includes('已') || claimsEdit(s)) return false
-  if (dateQuestion.test(s)) return true
+  if (dateQuestion(s)) return true
   // 具体的参数疑问独立成句即可，不依赖前一个分句的引导语。
   if (question && /哪|几[个位名人张项条组]|谁|何人|多少|什么|还是.+|which|what amount/iu.test(s))
     return true

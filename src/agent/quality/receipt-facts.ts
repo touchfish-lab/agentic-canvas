@@ -198,6 +198,7 @@ function weeklyGrid(doc: CanvasDocument, ids: Set<string>) {
 }
 
 // 与 ElementView 读取的样式字段一致。style 可带任意扩展元数据，不能以此证明已经改图。
+const shapeStyleKeys = ['fill', 'stroke', 'strokeWidth', 'borderRadius']
 const sceneStyleKeys = {
   text: [
     'fontSize',
@@ -214,16 +215,7 @@ const sceneStyleKeys = {
     'textAlign',
     'opacity',
   ],
-  shape: [
-    'fill',
-    'stroke',
-    'strokeWidth',
-    'color',
-    'fontSize',
-    'fontWeight',
-    'textAlign',
-    'borderRadius',
-  ],
+  shape: [...shapeStyleKeys, 'color', 'fontSize', 'fontWeight', 'textAlign'],
   image: ['fit', 'filter'],
   connector: ['stroke', 'strokeWidth', 'strokeStyle', 'pathStyle', 'arrowStart', 'arrowEnd'],
 }
@@ -231,7 +223,10 @@ const sceneStyleKeys = {
 function childAppearance(child: CanvasElement | undefined) {
   if (!child || child.type === 'scene') return
   const { style, ...element } = child
-  return JSON.stringify([element, ...sceneStyleKeys[child.type].map((key) => style[key])])
+  // 空白图形不渲染标签，改字形样式不会改变图面。
+  const keys =
+    child.type === 'shape' && child.text === '' ? shapeStyleKeys : sceneStyleKeys[child.type]
+  return JSON.stringify([element, ...keys.map((key) => style[key])])
 }
 
 export function sceneChanged(

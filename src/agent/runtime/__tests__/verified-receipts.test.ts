@@ -1390,7 +1390,7 @@ it('超限后成功创建同一张导图，保留失败记录，不再要求精�
   expect(out.text).not.toContain('精简')
 })
 
-it('同名纠正结果被撤销后不能视为仍然保留的导图', async () => {
+it('同名纠正结果改名仍然有效，撤销后重新提示超限', async () => {
   const store = createCanvasStore()
   const initial = store.getDocument()
   const { panelDeps } = createAppAssembly(store)
@@ -1406,6 +1406,20 @@ it('同名纠正结果被撤销后不能视为仍然保留的导图', async () =
   }
   expect(store.getSnapshot().transactions).toHaveLength(1)
   expect(receipt.finish('完成').text).not.toContain('精简')
+  const scene = Object.values(store.getDocument().elements).find((el) => el.type === 'scene')!
+  const rename = await panelDeps.executeTool(
+    {
+      toolName: 'reflow_scene',
+      callId: 'rename',
+      input: { sceneId: scene.id, spec: { ...reduced, title: '个人知识管理' } },
+    },
+    'turn',
+  )
+  if (!rename.ok || !rename.transaction) throw new Error('场景改名失败')
+  receipt.captureCommit(rename.transaction, rename.affectedIds)
+  receipt.record(rename)
+  expect(store.getDocument().elements[scene.id]).toMatchObject({ title: '个人知识管理' })
+  expect(receipt.hasRejectedMindmap).toBe(false)
   store.reset(initial)
   expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
   expect(receipt.finish('完成').text).toContain('至少精简 2 个')
@@ -1498,7 +1512,7 @@ function mismatchedTeam(question: string) {
   ])
 }
 
-it.each(['项目开始日期是哪天？', '项目什么时候开始？'])(
+it.each(['项目开始日期是哪天？', '项目什么时候开始？', '研发部门的项目什么时候开始？'])(
   '人数冲突时保留与人数无关的具体日期问题 %s',
   async (question) => {
     const out = await mismatchedTeam('请告诉我，' + question)
@@ -1524,10 +1538,11 @@ it.each([
   '请告诉我，应该从哪个部门减掉两人？',
   '请确认是否要裁掉两名员工？',
   '请问应该缩减哪个部门？',
+  '哪天从设计组移除两人比较合适？',
 ])('人数短缺时不复述反向建议 %s', async (question) => {
   const out = await mismatchedTeam(question)
   expect(out.text).toContain('卡片合计 38 人')
-  expect(out.text).not.toMatch(/减少|减掉|裁掉|缩减/u)
+  expect(out.text).not.toMatch(/减少|减掉|裁掉|缩减|移除/u)
   expect(out.text).toContain('为准')
 })
 

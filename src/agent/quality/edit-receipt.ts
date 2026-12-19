@@ -21,12 +21,17 @@ function matchesCount(s: string, doc: CanvasDocument) {
 export class EditReceipt {
   private intent: ReceiptIntent
   private reflowForbidden = false
-  private configOnly = false
+  private editScope: 'unspecified' | 'config' | 'independent' = 'unspecified'
   private readonly protectedSubjects = new Set<string>()
   private parseRequest(input: string) {
     const plan = planRequest(input)
+    // 追加配置编辑不撤销已有的独立目标，明确要求“只改配置”才收窄范围。
+    // 已禁止重排且只允许配置写入时，后续补充也不能解除限制。
+    if (plan.restrictToConfig) this.editScope = 'config'
+    else if (plan.independentEdit && !(this.reflowForbidden && this.editScope === 'config'))
+      this.editScope = 'independent'
+    else if (plan.editsConfig && this.editScope === 'unspecified') this.editScope = 'config'
     this.reflowForbidden ||= plan.forbidReflow
-    this.configOnly ||= plan.configOnly
     for (const subject of plan.protectedSubjects) this.protectedSubjects.add(subject)
     return plan
   }
@@ -74,7 +79,7 @@ export class EditReceipt {
     const { elements } = this.read()
     return tx.operations.every((op) => {
       // 只改配置时逐项核对，避免混入子节点更新，或在同一事务中删除再重建。
-      if (this.configOnly)
+      if (this.editScope === 'config')
         return (
           op.kind === 'update' &&
           elements[op.elementId]?.type === 'scene' &&
@@ -161,13 +166,13 @@ export class EditReceipt {
   private readonly rejectedMindmaps = new Map<string, { count: number; createdIds: Set<string> }>()
   // 只接受拒绝后由本轮成功创建且仍在画布上的纠正结果。后续撤销不能永久抹掉提示。
   private unresolvedMindmaps(doc: CanvasDocument) {
-    return [...this.rejectedMindmaps].filter(([title, { createdIds }]) => {
+    // 创建时已按同名登记，后续重排可以改名，按场景 ID 核验同一份纠正结果。
+    return [...this.rejectedMindmaps].filter(([, { createdIds }]) => {
       for (const id of createdIds) {
         const scene = doc.elements[id]
         if (
           scene?.type === 'scene' &&
           scene === this.committed.get(id) &&
-          scene.title === title &&
           scene.template === 'mindmap' &&
           scene.spec.template === 'mindmap' &&
           validateSceneSpec(scene.spec).ok

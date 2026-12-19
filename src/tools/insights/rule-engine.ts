@@ -390,7 +390,7 @@ function hasAffirmedAction(text: string, actions: RegExp, accept?: (after: strin
     const before = text.slice(0, match.index).trimEnd()
     const after = text.slice(match.index + match[0].length).trimStart()
     if (
-      /(?:禁止|禁用|不得|不能|不可|不许|不准|不允许|不再|无法|无需|不要|不|未|勿)(?:自动|手动|再次|继续|再)*$/.test(
+      /(?:禁止|禁用|不得|不能|不可|不许|不准|不允许|不再|无法|无需|不要|不|未|勿)(?:\s*(?:自动|手动|再次|继续|再|短信|验证码))*$/.test(
         before,
       ) ||
       /\b(?:not(?: (?:allowed|permitted) to)?|never|no(?: more)?|disabled?|cannot|(?:do|ca)n['’]t|failed to)(?:\s+automatic(?:ally)?)?$/i.test(
@@ -398,12 +398,17 @@ function hasAffirmedAction(text: string, actions: RegExp, accept?: (after: strin
       )
     )
       continue
+    // “重发 3 次均失败”和“重发按钮已禁用”都要核对动作结果，次数本身不代表失败。
+    const status = after.replace(
+      /^(?:按钮|功能|请求|操作|(?:\d+|[一二三四五六七八九十百两多]+)\s*次(?:后)?)?\s*[:：]?\s*/u,
+      '',
+    )
     if (
-      /^(?:(?:均|全部|仍|已)?(?:失败|未成功)|次数(?:已)?耗尽|已?被?(?:禁止|禁用)|后(?:无需|禁止|不得|不再)再?(?:重试|重发|发送|提交))/.test(
-        after,
+      /^(?:(?:均|都|全部|仍|已)?(?:失败|未成功)|次数(?:已)?耗尽|已?被?(?:禁止|禁用)|后(?:无需|禁止|不得|不再)再?(?:重试|重发|发送|提交))/.test(
+        status,
       ) ||
       /^(?:(?:is|was|has been|has)\s+)?(?:disabled|failed|forbidden|prohibited|not (?:allowed|permitted|enabled))\b/i.test(
-        after,
+        status,
       )
     )
       continue
@@ -415,7 +420,7 @@ function hasAffirmedAction(text: string, actions: RegExp, accept?: (after: strin
 function isRetry(text: string) {
   return hasAffirmedAction(
     text,
-    /(?:重新|再次)(?:订阅|发送(?:短信验证码|验证码|短信)?|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|重发(?:短信验证码|验证码|短信)?|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend(?: (?:the )?(?:code|otp))?|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/gi,
+    /(?:重新|再次)(?:订阅|提交|申诉|申请|审核|审批|校验|验证|检查|上传|执行|发起)|(?:(?:重新|再次)发送|重发)(?:\s*(?:短信验证码|验证码|短信))?|补扣成功|续费解冻|解冻成功|重试|重审|返工|退回(?:补充|修改|上一步)|回到(?:上一步|初始|前一状态)|\b(?:retry|resend(?: (?:the )?(?:code|otp))?|resubmit|reapply|recheck|roll\s*back|shift traffic back)\b/gi,
   )
 }
 
@@ -593,7 +598,7 @@ function detectHierarchyDisorder(
           vector.connector.text ?? '',
           balance === 0 &&
             'text' in vector.to &&
-            /^已?(?:取消|终止|关闭|失效)(?:\s|$)/u.test(vector.to.text?.trim() ?? ''),
+            /^已?(?:取消|终止|关闭|失效)(?:[\s（(]|$)/u.test(vector.to.text?.trim() ?? ''),
         ) &&
         [...left].some((id) => right.has(id)) &&
         !hasPath(outgoing, vector.to.id, vector.from.id)

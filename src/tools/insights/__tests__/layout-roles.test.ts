@@ -111,10 +111,15 @@ describe('在线画布的业务回路与分栏待办', () => {
     expect(check([...flow.slice(0, -1), link('已冻结', '已取消', '未超时')])).toContain(
       '已冻结-已取消',
     )
-    const regular = flow
-      .slice(0, -1)
-      .map((item) => (item.id === '已取消' ? { ...item, text: '普通业务' } : item))
-    expect(check([...regular, link('已冻结', '已取消', '超时')])).toContain('已冻结-已取消')
+    const timeoutTo = (text: string, label = '超时') =>
+      check([
+        ...flow.slice(0, -1).map((item) => (item.id === '已取消' ? { ...item, text } : item)),
+        link('已冻结', '已取消', label),
+      ])
+    expect(timeoutTo('普通业务')).toContain('已冻结-已取消')
+    expect(timeoutTo('取消申请（待审核）')).toContain('已冻结-已取消')
+    expect(timeoutTo('已取消（可重新订阅）', '冻结超时')).toEqual([])
+    expect(timeoutTo('已终止(到期)')).toEqual([])
   })
 
   it.each(['重试失败，退回上一步', '重试次数耗尽，重新申请', '重试失败后重新提交'])(
@@ -143,6 +148,25 @@ describe('在线画布的业务回路与分栏待办', () => {
       expect(check(loginFlow(label)), label).toContain('4-3')
     }
   })
+
+  it.each([
+    '禁止验证码重发',
+    '禁止短信验证码自动重发',
+    '重发验证码 3 次均失败',
+    '重发 验证码 3 次均失败',
+    '重发多次失败',
+    '重发短信三次都失败',
+    '验证码重发按钮已禁用',
+    '重发请求失败',
+    '继续付款',
+  ])('重发受限或普通逆向操作仍须告警（%s）', (label) => {
+    expect(check(loginFlow(label))).toContain('4-3')
+  })
+
+  it.each(['验证码重发', '重发验证码 3 次', '重发多次失败，退回上一步'])(
+    '正常重发或另有有效回退动作（%s）',
+    (label) => expect(check(loginFlow(label))).toEqual([]),
+  )
 
   it('V3新增04 重发分支与正向校验同时保留，未知反向关系仍告警', () => {
     const items = [
