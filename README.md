@@ -4,7 +4,9 @@
 
 [![观看 90 秒产品演示，包含真实模型实录、鱼骨图、思维导图与八套主题](docs/media/cover.jpg)](docs/media/showcase.mp4)
 
-[产品演示 · 90 秒](docs/media/showcase.mp4) · [连续实录 · 25 秒](docs/media/live.mp4) · [演示说明](docs/DEMO.md) · [六项验收](docs/ACCEPTANCE.md) · [全部文档](docs/README.md)
+[《连笔》· 90 秒](docs/media/showcase.mp4) · [连续实录 · 25 秒](docs/media/live.mp4) · [演示说明](docs/DEMO.md) · [六项验收](docs/ACCEPTANCE.md) · [全部文档](docs/README.md)
+
+[课程设计项目报告](docs/PROJECT-REPORT.md) · [下载验收包、1080p 原片和可编辑画布](https://github.com/touchfish-lab/agentic-canvas/releases/tag/course-design-2026-12-20)
 
 ## 本地运行
 
@@ -23,14 +25,15 @@ npm run dev
 
 ## 从问题找到实现
 
-| 想了解什么                     | 从这里开始                                                            |
-| ------------------------------ | --------------------------------------------------------------------- |
-| 怎样部署、切换模型、备份数据   | [运行与配置](docs/SETUP.md)                                           |
-| AI 怎么看见画布、处理多轮对话  | [架构与上下文](docs/AGENT-ARCHITECTURE.md)                            |
-| 谁能改哪些元素，失败如何处理   | [工具协议与安全边界](docs/TOOLS-AND-SAFETY.md)                        |
-| 怎么复查功能、评测和回归证据   | [测试与评测](docs/QA-AND-EVAL-FRAMEWORK.md)                           |
-| 从哪里读源码，哪些资料仍在维护 | [仓库导览](docs/README.md)                                            |
-| 课题要求、建模与汇报在哪里     | [原始课题](docs/PROJECT_BRIEF.md) · [课程材料](docs/course/README.md) |
+| 想了解什么                     | 从这里开始                                                             |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| 怎样部署、切换模型、备份数据   | [运行与配置](docs/SETUP.md)                                            |
+| AI 怎么看见画布、处理多轮对话  | [架构与上下文](docs/AGENT-ARCHITECTURE.md)                             |
+| 谁能改哪些元素，失败如何处理   | [工具协议与安全边界](docs/TOOLS-AND-SAFETY.md)                         |
+| 怎么复查功能、评测和回归证据   | [测试与评测](docs/QA-AND-EVAL-FRAMEWORK.md)                            |
+| 从哪里读源码，哪些资料仍在维护 | [仓库导览](docs/README.md)                                             |
+| 课程设计要求与项目说明         | [原始课题](docs/PROJECT_BRIEF.md) · [项目报告](docs/PROJECT-REPORT.md) |
+| 《软件工程》实验材料           | [实验报告、建模与汇报](docs/course/README.md)                          |
 
 ## 生产构建与验证
 

@@ -19,6 +19,10 @@ npm test -- src/tools/__tests__/registry.test.ts src/tools/__tests__/create-scen
 
 模型可能合并几个步骤，也可能先提问。以实际工具调用、最终元素和连接为准。只返回文本、缺少改动、选区外误改或状态与回执矛盾时，记录模型、输入、步骤与脱敏后的实际结果，保留失败样例。若模型没有尝试删除，用 [Playwright 确认用例](../e2e/specs/delete-approval.spec.ts) 检查保护逻辑。
 
+## 核对课程设计交付物
+
+[项目报告](PROJECT-REPORT.md)说明架构、工具、上下文和安全边界。[发布页](https://github.com/touchfish-lab/agentic-canvas/releases/tag/course-design-2026-12-20)提供源码验收包、实录和可编辑画布。导入其中的 JSON 后，先双击一个节点改字并撤销，再用新建画布复演同一条指令。分别记录导入是否还原、模型是否完成要求。
+
 ## 进一步演示
 
 - **从零生成**　另建空白画布，按[影片脚本](DEMO.md)操作。手动改一个节点后再追问，检查模型能否读取新版本。

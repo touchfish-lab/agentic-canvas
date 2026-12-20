@@ -9,7 +9,8 @@
 | 第一次运行、连接模型或部署 | [运行与配置](SETUP.md) · [变量模板](../.env.example) |
 | 从输入框追踪到一次写入 | [架构与上下文](AGENT-ARCHITECTURE.md) · [工具协议与安全边界](TOOLS-AND-SAFETY.md) |
 | 复跑质量检查或定位失败 | [测试与评测](QA-AND-EVAL-FRAMEWORK.md) · [CI](../.github/workflows/ci.yml) |
-| 查看报告、UML、汇报和分工 | [课程材料](course/README.md) · [原始分工记录](history/TEAM_PLAN.md) |
+| 验收课程设计项目 | [项目报告](PROJECT-REPORT.md) · [复验记录](VERIFICATION.md) · [交付包](https://github.com/touchfish-lab/agentic-canvas/releases/tag/course-design-2026-12-20) |
+| 查看《软件工程》实验报告、UML 和汇报 | [实验材料](course/README.md) · [原始分工记录](history/TEAM_PLAN.md) |
 | 参与协作或查历史决策 | [协作要求](../AGENTS.md) · [现行规格](../openspec/specs/) · [变更](../openspec/changes/) · [历史记录与截图](history/README.md) |
 
 ## 源代码地图
