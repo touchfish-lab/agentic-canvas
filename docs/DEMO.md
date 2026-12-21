@@ -1,8 +1,8 @@
 # 产品演示与提示词
 
-[![《连笔》产品演示封面](media/cover.jpg)](media/showcase.mp4)
+https://github.com/user-attachments/assets/6b327320-4f70-4037-a749-1bbac9f6a587
 
-[观看 90 秒成片](media/showcase.mp4) · [25 秒连续实录](media/live.mp4) · [中文画面说明](media/showcase.zh-CN.srt) · [运行与配置](SETUP.md)
+[在线观看 90 秒成片](https://github.com/user-attachments/assets/6b327320-4f70-4037-a749-1bbac9f6a587) · [在线观看 25 秒连续实录](https://github.com/user-attachments/assets/b0a8ea84-d84a-4e59-bad2-f5c3025c46d0) · [中文画面说明](media/showcase.zh-CN.srt) · [运行与配置](SETUP.md)
 
 ## 真实能力与剪辑范围
 
@@ -41,8 +41,12 @@
 
 > 帮我画一张思维导图：独立开发者做一款 AI 播客剪辑工具的冷启动全案，包含产品定位、核心功能（WebSocket 实时协作、Whisper 语音转写、FFmpeg 自动去气口）、获客渠道、变现模式四大分支，每分支下给 3~4 个具体二级节点
 
+## 25 秒无剪辑连续实录
+
+https://github.com/user-attachments/assets/b0a8ea84-d84a-4e59-bad2-f5c3025c46d0
+
 ## 播放与配乐署名
 
-GitHub 页面无法内嵌播放时，下载 MP4 本地播放，并将同名 `.srt` 文件置于同目录加载字幕说明。
+上方 90 秒演示片与 25 秒无剪辑实录在 GitHub 页面均支持直接内嵌播放；如需本地离线播放完整 60fps 版本，可直接获取仓库 `docs/media/` 中的 MP4 并将同名 `.srt` 文件置于同目录加载字幕说明。
 
 原创配乐《连笔》使用 [VSCO 2 CE](https://versilian-studios.com/vsco-community/)（Sam Gossner、Simon Dalzell，Elan Hickler 编辑，CC0），以及 Alexander Holm 的 [Salamander Grand Piano，FreePats FLAC 版](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html)（[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)），制作中调整了音高、时值、力度和混音。

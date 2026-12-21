@@ -15,9 +15,13 @@
 
 [快速开始](#快速开始) · [核心特性](#核心特性) · [实际效果](#实际运行效果) · [模型生态](#模型生态与配置) · [系统架构](#系统架构与目录结构) · [开发与测试](#开发与质量门禁) · [全部文档](docs/README.md)
 
-[![观看 90 秒产品演示《连笔》](docs/media/cover.jpg)](docs/media/showcase.mp4)
+</div>
 
-[观看 90 秒产品演示](docs/media/showcase.mp4) · [25 秒无剪辑实时录屏](docs/media/live.mp4) · [分镜与推荐提示词](docs/DEMO.md)
+https://github.com/user-attachments/assets/6b327320-4f70-4037-a749-1bbac9f6a587
+
+<div align="center">
+
+[在线观看 90 秒演示](https://github.com/user-attachments/assets/6b327320-4f70-4037-a749-1bbac9f6a587) · [在线观看 25 秒无剪辑录屏](https://github.com/user-attachments/assets/b0a8ea84-d84a-4e59-bad2-f5c3025c46d0) · [分镜与推荐提示词](docs/DEMO.md)
 
 </div>
 
@@ -99,7 +103,14 @@
 | ------------------------------------------------------ | --------------------------------------------------------------- |
 | ![次日留存率下降鱼骨图](docs/assets/showcase/fish.jpg) | ![AI 播客剪辑工具冷启动思维导图](docs/assets/showcase/mind.jpg) |
 
-> 宣传片中的镜头推拉、指针强调与全景拼接属于后期剪辑；完整的无剪辑真实模型输入、等待、选中改写与撤回过程请查看 [25 秒连续实录](docs/media/live.mp4) 与 [演示说明](docs/DEMO.md)。
+> 宣传片中的镜头推拉、指针强调与全景拼接属于后期剪辑；完整的无剪辑真实模型输入、等待、选中改写与撤回过程可直接展开下方原速实录，或在 [演示说明](docs/DEMO.md) 中查看。
+
+<details>
+<summary>点击展开：在线观看 25 秒无剪辑真实模型操作实录（原速）</summary>
+
+https://github.com/user-attachments/assets/b0a8ea84-d84a-4e59-bad2-f5c3025c46d0
+
+</details>
 
 ---
 
