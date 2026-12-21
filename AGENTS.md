@@ -1,14 +1,14 @@
 # AGENTS.md · AI 协作工作指引
 
-> 适用于在本仓库工作的所有 AI Agent 与团队成员。
-> 项目简介见 [README.md](README.md);课题原文见 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md);三人分工、里程碑与协作计划见 [docs/history/TEAM_PLAN.md](docs/history/TEAM_PLAN.md)。
+> 适用于在本仓库工作的所有 AI Agent 与贡献者。
+> 项目简介见 [README.md](README.md);文档导览与源码地图见 [docs/README.md](docs/README.md)。
 > 仓库:https://github.com/touchfish-lab/agentic-canvas (Issues 与 Projects 看板均在仓库内)。
 
 ## 一、协作四则(每次开工都要走一遍)
 
 ### 1. 开工前:先看 Issues 里有没有自己负责的部分
 
-动手写第一行代码之前,先到 GitHub Issues(看板:GitHub Projects)确认有没有指派给自己、或属于自己负责子系统线的部分:
+动手写第一行代码之前,先到 GitHub Issues(看板:GitHub Projects)确认有没有指派给自己或对应模块的待办:
 
 - 有对应 issue:从该 issue 开始,把负责人指派为自己、状态移到 In progress,严格按 issue 内的验收标准交付。
 - 没有对应 issue:先按第 3 条的详细程度补一个 issue,再开工;不要在没有 issue 的情况下直接改代码。
@@ -26,8 +26,8 @@
 
 处理方式:
 
-- 提一个阻塞 issue,标题以 `[阻塞]` 开头,正文写清阻塞点、影响的任务、期望的解除条件与最晚解除时间,并指派给对应负责人(按 TEAM_PLAN 第二节的分工定位)。
-- 不要把本地临时替代实现当成正式方案悄悄合入:依赖未就绪时按 TEAM_PLAN 第五节「依赖未就绪时」对接口编程(用 Mock、fixture、内存版实现继续推进),把差异与假设记在该 issue 里。
+- 提一个阻塞 issue,标题以 `[阻塞]` 开头,正文写清阻塞点、影响的任务、期望的解除条件与最晚解除时间,并指派给对应模块负责人。
+- 不要把本地临时替代实现当成正式方案悄悄合入:依赖未就绪时应对接口编程(用 Mock、fixture、内存版实现继续推进),把差异与假设记在该 issue 里。
 - 阻塞解除后关闭 issue,并把结论回写到相关 issue 或 change 文档,让后来的人不必重新踩一遍。
 
 ### 3. Issue 要写到「接手即可开工、照做即可验收」的详细程度
@@ -52,7 +52,7 @@ issue 必须具体到验收细节,不接受「优化一下 XX」「完善相关�
 
 1. **openspec 先行**:先建 change(`/opsx:propose`),写清 proposal / specs / design / tasks,并运行 `openspec validate <change-name>` 通过;实现过程按 tasks 逐项勾选,合并入 main 后 `/opsx:archive` 归档。
 2. **提交 PR**:从 feature 分支提 PR 到 main(禁止直接推送 main);PR 描述中关联 issue 编号与 change 名称,说明验证方式与验证结果;openspec 工件与代码在同一个 PR 内提交。
-3. **必须 review**:PR 必须由另外两人中至少一人 review 通过后才能合并;`src/shared/` 的改动需三人同意,单独走小 PR 并在群里说明。
+3. **必须 review**:PR 必须由至少一名维护者或协作者 review 通过后才能合并;`src/shared/` 的公共契约改动应单独走小 PR 并在描述中说明兼容性影响。
 4. **必须过 CI**:PR 需通过 CI 门禁(`npm run lint`、`npm run format:check`、`npm run typecheck`、`npm test`、`npm run build`,配置见 `.github/workflows/ci.yml`),未通过不得合并。
 5. **随 PR 带测试**:功能性 PR 必带对应测试;代码注释用中文,术语与标识符保留英文。
 
@@ -87,9 +87,9 @@ npx -y @fission-ai/openspec@1.14.0 validate --all --strict
 
 ## 四、资料维护
 
-现行资料从[仓库导览](docs/README.md)进入。变更影响菜单、工具、配置或验收步骤时，在同一个 PR 中更新指南，运行 `npm run test:docs` 检查链接与命令。课题要求以[原文](docs/PROJECT_BRIEF.md)为准。
+现行资料从[文档导览](docs/README.md)进入。变更影响菜单、工具、配置或运行步骤时，在同一个 PR 中更新指南，运行 `npm run test:docs` 检查链接与命令。
 
-- [验收与复演](docs/ACCEPTANCE.md) · [演示说明](docs/DEMO.md) · [课程材料](docs/course/README.md)
-- [主规格](openspec/specs/) · [当前变更与归档](openspec/changes/) · [历史里程碑与截图](docs/history/README.md)
+- [运行与配置](docs/SETUP.md) · [演示与提示词](docs/DEMO.md) · [架构与上下文](docs/AGENT-ARCHITECTURE.md) · [工具协议与安全](docs/TOOLS-AND-SAFETY.md)
+- [测试与评测](docs/QA-AND-EVAL-FRAMEWORK.md) · [主规格](openspec/specs/) · [当前变更与归档](openspec/changes/)
 
-保留历史验收证据。旧路径、里程碑数字和过去的分工计划仅反映当时状态，当前任务请核对实际代码、Issues 和 PR。
+当前任务请以实际代码、Issues、PR 与 [OpenSpec 主规格](openspec/specs/)为准。

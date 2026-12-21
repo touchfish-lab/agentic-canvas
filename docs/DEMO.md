@@ -1,18 +1,18 @@
-# 《连笔》演示与实录
+# 产品演示与提示词
 
 [![《连笔》产品演示封面](media/cover.jpg)](media/showcase.mp4)
 
-[观看 90 秒成片](media/showcase.mp4) · [连续实录](media/live.mp4) · [中文画面说明](media/showcase.zh-CN.srt) · [课程设计项目报告](PROJECT-REPORT.md) · [下载原片、展映页和画布](https://github.com/touchfish-lab/agentic-canvas/releases/tag/course-design-2026-12-20)
+[观看 90 秒成片](media/showcase.mp4) · [25 秒连续实录](media/live.mp4) · [中文画面说明](media/showcase.zh-CN.srt) · [运行与配置](SETUP.md)
 
-## 在应用中能做到什么
+## 真实能力与剪辑范围
 
-- **从零生成、选中改写、撤回。** 火箭实录在生产构建中经 Magpie 接入阿里云百炼 DeepSeek Flash（`deepseek-v4.1-flash-1017`）。第一轮调用 `create_elements`，第二轮调用 `update_elements`。撤回后，元素集合与首轮完成时一致。25.2 秒的无声实录保留了两次输入和等待过程，两次均用 Enter 发送。成片把指针放在等效的纸飞机按钮上。另一次[在线复验](VERIFICATION.md)直接点击了按钮。
-- **改图与切换主题。** 后续场景取自真实模型回归保存的文档。把画布包里的 JSON 导入应用即可继续修改。在「设置 → 外观」逐一选择八套主题，可导出不同样式的 PNG。展映页中的图片可离线浏览，编辑需回到应用。
-- **剪辑处理。** 影片重排了打字节奏、指针和等候时间。分支生长、镜头推拉、八图同屏与片尾的倾斜全景由后期制作。片中重点展示 14 个案例，片尾使用 48 份独立画布导出图。案例数量不代表内置模板数量。示例中的业务指标、行程和方案均为演示内容。
+- **从零生成、选中改写、按轮撤回**：火箭流程图实录在生产构建中连接支持工具调用的真实模型（阿里云百炼 DeepSeek Flash，`deepseek-v4.1-flash-1017`）。第一轮调用 `create_elements`，第二轮调用 `update_elements`，撤回后完整恢复第一轮元素集合。25.2 秒无声连续实录保留了两次输入与真实等待过程（均通过 Enter 发送），成片中纸飞机按钮上的指针用于提示发送动作。
+- **可编辑画布与八套主题**：后续场景取自真实模型生成并保存的画布文档。在应用中打开对应 JSON 均可继续编辑节点与连线，在 **设置 → 外观** 逐一切换八套主题并导出 PNG / SVG / JSON。
+- **后期剪辑处理**：成片重排了打字节奏与等待时长，分支生长、镜头推拉、八图同屏与片尾 48 张画布拼合的倾斜全景由后期制作。片中展示的业务指标、行程和方案均为演示样例；案例数量不代表内置模板数量（`create_scene` 对外提供 6 类结构化模板，其余由基础图元与连线自由组合）。
 
 ## 分镜与时间
 
-| 时间（秒） | 画面 | 复演要点 |
+| 时间（秒） | 画面 | 演示要点 |
 | --- | --- | --- |
 | 0–1.67 | 手写片头 | 一个想法，有多少种画法？ |
 | 1.67–16.67 | 火箭发射流程 | 4.17 发送，8.33 选中「点火」，11.67 再次发送，12.50 改为橙色，15.00 撤回 |
@@ -27,20 +27,22 @@
 | 77.50–81.67 | 咖啡短片分镜 | 从问题展开镜头设计 |
 | 81.67–90.00 | 48 份画布与片尾 | 83.75–85.83 秒可见全景，随后回到标题 |
 
-## 复演输入
+## 推荐体验提示词
 
-1. 在空白画布发送“画一张火箭发射流程图，横向依次连接倒计时、点火、级间分离、入轨。”
-2. 单击“点火”，确认输入框带选区提示，再发送“把选中节点改名为「引擎点火」，填充橙色。”
-3. 在第二轮记录中点击“撤回此轮”，检查原文案、颜色和连线。按[验收指南](ACCEPTANCE.md)核对对象 ID 和操作记录。
+接入支持工具调用的模型后（见 [运行与配置](SETUP.md)），可在空白画布依次尝试：
 
-下列两条指令分别使用新的空白画布。生成时的措辞和布局可能有差异，优先核对分组、内容和可编辑性。
+1. 发送：“画一张火箭发射流程图，横向依次连接倒计时、点火、级间分离、入轨。”
+2. 单击选中「点火」，确认输入框带选区提示，再发送：“把选中节点改名为「引擎点火」，填充橙色。”
+3. 展开第二轮工具回执核对实际变更，点击「撤回此轮」，观察原文案、颜色与连线恢复。
+
+也可以在新的空白画布尝试结构化建图指令（不同模型输出的措辞和排版会略有差异）：
 
 > 用鱼骨图分析『App 次日留存率从 40% 掉到 28%』的原因，按 人 / 机 / 料 / 法 / 环 / 测 6 根大骨展开，每根 2~3 个小骨
 
 > 帮我画一张思维导图：独立开发者做一款 AI 播客剪辑工具的冷启动全案，包含产品定位、核心功能（WebSocket 实时协作、Whisper 语音转写、FFmpeg 自动去气口）、获客渠道、变现模式四大分支，每分支下给 3~4 个具体二级节点
 
-## 播放与署名
+## 播放与配乐署名
 
-GitHub 不能预览视频时，下载 MP4 后播放。把同名 SRT 放在旁边即可加载画面说明。[发布页](https://github.com/touchfish-lab/agentic-canvas/releases/tag/course-design-2026-12-20)另附可离线使用的展映页、音乐与重建工程。
+GitHub 页面无法内嵌播放时，下载 MP4 本地播放，并将同名 `.srt` 文件置于同目录加载字幕说明。
 
-原创配乐《连笔》使用 [VSCO 2 CE](https://versilian-studios.com/vsco-community/)（Sam Gossner、Simon Dalzell，Elan Hickler 编辑，CC0），以及 Alexander Holm 的 [Salamander Grand Piano，FreePats FLAC 版](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html)（[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)）。制作中调整了音高、时值、力度和混音。字体与采样的来源和许可保存在工程包内。
+原创配乐《连笔》使用 [VSCO 2 CE](https://versilian-studios.com/vsco-community/)（Sam Gossner、Simon Dalzell，Elan Hickler 编辑，CC0），以及 Alexander Holm 的 [Salamander Grand Piano，FreePats FLAC 版](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html)（[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)），制作中调整了音高、时值、力度和混音。

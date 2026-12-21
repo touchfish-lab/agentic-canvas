@@ -7,18 +7,18 @@
 ## Requirements
 
 ### Requirement: 标准目录结构
-仓库必须(SHALL)采用固定的模块目录结构:`src/shared/` 存放公共类型与常量,`src/canvas/` 承载画布引擎,`src/agent/` 承载 Agent Runtime,`src/tools/` 承载工具协议与安全机制,`src/server/` 承载协同中继服务器,`src/app/` 为组装层。`src/shared/` 的任何改动必须(MUST)经过三人共同同意并以独立小 PR 合入。
+仓库必须(SHALL)采用固定的模块目录结构:`src/shared/` 存放公共类型与常量,`src/canvas/` 承载画布引擎,`src/agent/` 承载 Agent Runtime,`src/tools/` 承载工具协议与安全机制,`src/server/` 承载协同中继服务器,`src/app/` 为组装层。`src/shared/` 的公共契约改动必须(MUST)以独立小 PR 提出并经过维护者评审后合入。
 
 #### Scenario: 新增公共类型
-- **WHEN** 任一成员需要向 `src/shared/` 添加或修改类型定义
-- **THEN** 必须以独立小 PR 提出,并经过另外两人中至少一人 review 后才能合入 main
+- **WHEN** 贡献者需要向 `src/shared/` 添加或修改类型定义
+- **THEN** 必须以独立小 PR 提出,并经过至少一名维护者或协作者 review 后才能合入 main
 
-#### Scenario: 线内改动
-- **WHEN** 成员在自己负责的线目录(如 `src/canvas/`)内提交改动
-- **THEN** 只需按普通 PR 流程经另一人 review 后合入,无需三人共同同意
+#### Scenario: 单模块内改动
+- **WHEN** 贡献者在单个业务模块目录(如 `src/canvas/`)内提交改动
+- **THEN** 按普通 PR 流程经维护者或协作者 review 后合入
 
 ### Requirement: 代码规范与格式化
-仓库必须(SHALL)配置统一的 TypeScript 编译选项(tsconfig)、ESLint 规则与 Prettier 格式化配置,三者由成员 C 在脚手架 PR 中一次性完成。lint 必须以零错误为通过标准。
+仓库必须(SHALL)配置统一的 TypeScript 编译选项(tsconfig)、ESLint 规则与 Prettier 格式化配置,并在 CI 门禁中强制校验。lint 必须以零错误为通过标准。
 
 #### Scenario: PR 含 lint 错误
 - **WHEN** 一个 PR 引入的代码未通过 ESLint 检查
@@ -55,17 +55,27 @@
 
 ### Requirement: 入口 README 与核心技术文档与实现保持同步
 
-根目录 `README.md`、`AGENTS.md`、`.env.example` 和当前技术指南必须（MUST）与实际入口、配置、工具协议及测试脚本一致，区分当前行为、历史快照与单次复验结论。
+根目录 `README.md`、`AGENTS.md`、`.env.example` 和 `docs/` 下的现行产品与技术指南必须（MUST）与 `main` 分支的实际能力、HTTP 接口路由、环境变量、目录结构、npm 脚本及测试评测命令保持一致，并作为独立开源项目文档维护，不混入课程作业或答辩交付目录。
 
 #### Scenario: 新用户按 README 接入真实大模型与启动服务
 
 - **WHEN** 首次检出仓库的用户按说明安装并启动
-- **THEN** 可以在应用内设置供应商并验证真实改写，也可定位环境变量、独立 Node 宿主、离线体验和存储边界
+- **THEN** 可以在应用内设置供应商并验证真实改写，也可定位环境变量、独立 Node 宿主、Docker 部署、离线体验和存储边界
 
 #### Scenario: 开发者核对质量保障与评测基线文档
 
 - **WHEN** 开发者从文档导航查看架构、工具和测试说明
-- **THEN** 能找到实际实现、可运行的验收命令、功能矩阵、无头评测及变异探针的来源，清楚区分离线检查与在线验收
+- **THEN** 能找到实际实现、可运行的验证命令、功能矩阵、无头评测及变异探针的来源，清楚区分离线检查与在线模型测试
+
+#### Scenario: 文档链接与命令校验
+
+- **WHEN** 当前文档引用不存在的本地文件或不存在的 npm 脚本
+- **THEN** `npm run test:docs` 与 CI 报出文件和失效引用，并以非零状态退出
+
+#### Scenario: 产品演示与真实能力说明
+
+- **WHEN** 读者通过 `README.md` 或 `docs/DEMO.md` 观看产品演示与效果图
+- **THEN** 文档清楚说明真实模型操作、可编辑画布能力与后期剪辑范围，并提供无剪辑连续实录与复现提示词
 
 ### Requirement: 仓库依赖锁文件不得残留可无损修复的已知安全漏洞
 `package-lock.json` 中的直接与传递依赖 MUST 保持 `npm audit` 零已知漏洞状态（涵盖 `cross-spawn`、`zod` 与 `@typescript-eslint/*` 链路中的 `minimatch`），并在升级后通过全量 lint、类型检查、测试与构建门禁。
@@ -73,17 +83,3 @@
 #### Scenario: 执行 npm audit 检查零漏洞
 - **WHEN** 在仓库根目录运行 `npm audit`
 - **THEN** 命令以退出码 `0` 结束并报告 `found 0 vulnerabilities`
-
-### Requirement: 课题验收入口与交付材料
-
-仓库必须（MUST）提供六项课题验收的操作、预期结果、代码或自动测试依据，以及可播放的真实画布演示。演示应说明模型和剪辑范围，不能将已有画布回放当作实时生成。
-
-#### Scenario: 复核交付
-
-- **WHEN** 评审人从 README 进入验收
-- **THEN** 可定位演示视频、操作步骤、当前项目说明、课程材料和原始题面，识别历史过程记录
-
-#### Scenario: 交付说明失效
-
-- **WHEN** 当前文档引用不存在的本地文件或不存在的 npm 脚本
-- **THEN** 本地检查与 CI 报出文件和失效引用，并以非零状态退出

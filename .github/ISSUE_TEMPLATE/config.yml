@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 课题、验收、源代码与分工记录
+  - name: 文档导览与源码地图
     url: https://github.com/touchfish-lab/agentic-canvas/tree/main/docs
-    about: 先查现行文档和负责人，历史分工见文档索引中的项目记录
+    about: 先查阅架构、配置、测试文档与各模块源代码入口
