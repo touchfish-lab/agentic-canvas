@@ -1,8 +1,8 @@
 # 产品演示与提示词
 
-[![《连笔》产品演示封面](media/cover.jpg)](media/showcase.mp4)
+[![《连笔》产品演示封面](media/cover.jpg)](https://raw.githubusercontent.com/touchfish-lab/agentic-canvas/main/docs/media/showcase.mp4)
 
-[观看 90 秒成片](media/showcase.mp4) · [25 秒连续实录](media/live.mp4) · [中文画面说明](media/showcase.zh-CN.srt) · [运行与配置](SETUP.md)
+[观看 90 秒成片](https://raw.githubusercontent.com/touchfish-lab/agentic-canvas/main/docs/media/showcase.mp4) · [25 秒连续实录](https://raw.githubusercontent.com/touchfish-lab/agentic-canvas/main/docs/media/live.mp4) · [中文画面说明](media/showcase.zh-CN.srt) · [运行与配置](SETUP.md)
 
 ## 真实能力与剪辑范围
 
@@ -43,6 +43,6 @@
 
 ## 播放与配乐署名
 
-GitHub 页面无法内嵌播放时，下载 MP4 本地播放，并将同名 `.srt` 文件置于同目录加载字幕说明。
+点击上方视频链接可直接流式播放或下载 MP4，将同名 `.srt` 文件置于同目录即可本地加载字幕说明。
 
 原创配乐《连笔》使用 [VSCO 2 CE](https://versilian-studios.com/vsco-community/)（Sam Gossner、Simon Dalzell，Elan Hickler 编辑，CC0），以及 Alexander Holm 的 [Salamander Grand Piano，FreePats FLAC 版](https://freepats.zenvoid.org/Piano/acoustic-grand-piano.html)（[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)），制作中调整了音高、时值、力度和混音。
