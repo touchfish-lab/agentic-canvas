@@ -54,15 +54,18 @@
 - **THEN** 每一中间态与终态均通过 `checkStructureInvariants` 校验，且接收相同事务集的所有协同副本收敛至相同的画布元素状态
 
 ### Requirement: 入口 README 与核心技术文档与实现保持同步
-仓库根目录 `README.md`、`AGENTS.md`、`.env.example` 以及 `docs/` 下的架构、安全与测试评测说明文档必须（MUST）与 `main` 分支的实际能力、HTTP 接口路由、环境变量、目录结构、npm 脚本及 QA/评测基线指标保持一致，确保新用户与开发者可按文档零障碍完成启动、配置与校验。
+
+根目录 `README.md`、`AGENTS.md`、`.env.example` 和当前技术指南必须（MUST）与实际入口、配置、工具协议及测试脚本一致，区分当前行为、历史快照与单次复验结论。
 
 #### Scenario: 新用户按 README 接入真实大模型与启动服务
-- **WHEN** 用户首次克隆仓库并依照 `README.md` 快速上手章节启动应用并配置真实模型供应商
-- **THEN** 文档优先指引通过应用内设置抽屉选择预设、测试连接并热生效（无需手改 `.env` 或重启），同时提供 `.env` 与 `npm start` 独立生产宿主方案，且所有命令、端口与环境变量与代码实测一致
+
+- **WHEN** 首次检出仓库的用户按说明安装并启动
+- **THEN** 可以在应用内设置供应商并验证真实改写，也可定位环境变量、独立 Node 宿主、离线体验和存储边界
 
 #### Scenario: 开发者核对质量保障与评测基线文档
-- **WHEN** 开发者查阅 `docs/QA-AND-EVAL-FRAMEWORK.md`、`docs/AGENT-ARCHITECTURE.md` 与 `docs/TOOLS-AND-SAFETY.md`
-- **THEN** 文档中的功能矩阵数量（70 项）、无头评测题数（35 题 Golden / 105 题扰动）、变异探针数量（9 个）、Harness 中间件/Steering/批量删除保护及供应商配置接口安全护栏均与当前仓库实现一致
+
+- **WHEN** 开发者从文档导航查看架构、工具和测试说明
+- **THEN** 能找到实际实现、可运行的验收命令、功能矩阵、无头评测及变异探针的来源，清楚区分离线检查与在线验收
 
 ### Requirement: 仓库依赖锁文件不得残留可无损修复的已知安全漏洞
 `package-lock.json` 中的直接与传递依赖 MUST 保持 `npm audit` 零已知漏洞状态（涵盖 `cross-spawn`、`zod` 与 `@typescript-eslint/*` 链路中的 `minimatch`），并在升级后通过全量 lint、类型检查、测试与构建门禁。
@@ -70,3 +73,17 @@
 #### Scenario: 执行 npm audit 检查零漏洞
 - **WHEN** 在仓库根目录运行 `npm audit`
 - **THEN** 命令以退出码 `0` 结束并报告 `found 0 vulnerabilities`
+
+### Requirement: 课题验收入口与交付材料
+
+仓库必须（MUST）提供六项课题验收的操作、预期结果、代码或自动测试依据，以及可播放的真实画布演示。演示应说明模型和剪辑范围，不能将已有画布回放当作实时生成。
+
+#### Scenario: 复核交付
+
+- **WHEN** 评审人从 README 进入验收
+- **THEN** 可定位演示视频、操作步骤、当前项目说明、课程材料和原始题面，识别历史过程记录
+
+#### Scenario: 交付说明失效
+
+- **WHEN** 当前文档引用不存在的本地文件或不存在的 npm 脚本
+- **THEN** 本地检查与 CI 报出文件和失效引用，并以非零状态退出
