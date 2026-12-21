@@ -8,7 +8,7 @@
 
 ### 1. 开工前:先看 Issues 里有没有自己负责的部分
 
-动手写第一行代码之前,先到 GitHub Issues(看板:GitHub Projects)确认有没有指派给自己、或属于自己负责子系统线的部分:
+动手写第一行代码之前,先到 GitHub Issues(看板:GitHub Projects)确认有没有指派给自己或对应模块的待办:
 
 - 有对应 issue:从该 issue 开始,把负责人指派为自己、状态移到 In progress,严格按 issue 内的验收标准交付。
 - 没有对应 issue:先按第 3 条的详细程度补一个 issue,再开工;不要在没有 issue 的情况下直接改代码。
@@ -52,7 +52,7 @@ issue 必须具体到验收细节,不接受「优化一下 XX」「完善相关�
 
 1. **openspec 先行**:先建 change(`/opsx:propose`),写清 proposal / specs / design / tasks,并运行 `openspec validate <change-name>` 通过;实现过程按 tasks 逐项勾选,合并入 main 后 `/opsx:archive` 归档。
 2. **提交 PR**:从 feature 分支提 PR 到 main(禁止直接推送 main);PR 描述中关联 issue 编号与 change 名称,说明验证方式与验证结果;openspec 工件与代码在同一个 PR 内提交。
-3. **必须 review**:PR 必须由另外两人中至少一人 review 通过后才能合并;`src/shared/` 的改动需三人同意,单独走小 PR 并在群里说明。
+3. **必须 review**:PR 必须由至少一名维护者或协作者 review 通过后才能合并;`src/shared/` 的公共契约改动应单独走小 PR 并在描述中说明兼容性影响。
 4. **必须过 CI**:PR 需通过 CI 门禁(`npm run lint`、`npm run format:check`、`npm run typecheck`、`npm test`、`npm run build`,配置见 `.github/workflows/ci.yml`),未通过不得合并。
 5. **随 PR 带测试**:功能性 PR 必带对应测试;代码注释用中文,术语与标识符保留英文。
 

@@ -1,7 +1,7 @@
 ---
 name: 任务
 about: 认领与交付一项具体工作。请写清范围与验收细节,详细程度以「接手即可开工、照做即可验收」为准。
-title: '[线] '
+title: ''
 labels: ''
 assignees: ''
 ---
@@ -35,11 +35,11 @@ assignees: ''
 ## 关联 change
 
 - openspec change 与任务编号(如 `m0-foundation` 任务 5.1):
-- 负责的子系统线(成员 A 画布引擎 / B Agent Runtime / C 工具协议):
+- 涉及模块(canvas / agent / tools / server / app / shared):
 
 ## 完成定义
 
 - [ ] 验收标准全部通过
 - [ ] openspec 工件齐备(proposal / specs / design / tasks,且 `openspec validate` 通过)
 - [ ] PR 已关联本 issue,CI 全绿
-- [ ] PR 已由另外两人中至少一人 review 通过
+- [ ] PR 已通过至少一名维护者或协作者 review

@@ -18,7 +18,7 @@ Agent Runtime 的接口定义必须(MUST)位于 `src/shared/`:包含发起对话
 - **THEN** 第一条指令的全部工具执行共享同一 `episode`,第二条指令的工具执行使用新的 `episode`
 
 ### Requirement: 可替换实现
-Runtime 接口必须(MUST)至少有三个实现:Mock Agent、OpenAI 兼容实现、Anthropic 实现,由组装层注入选择。同一套脚本化测试场景必须(MUST)在 Mock 实现与真实供应商实现上都能通过,以验证可替换性成立;CI 中该验证仅以 Mock 实现执行,真实供应商实现的一致性在 M2 里程碑末联调与 M4 交叉验收时人工验证(可录制回放),不进入 CI 门禁。
+Runtime 接口必须(MUST)至少有三个实现:Mock Agent、OpenAI 兼容实现、Anthropic 实现,由组装层注入选择。同一套脚本化测试场景必须(MUST)在 Mock 实现与真实供应商实现上都能通过,以验证可替换性成立;CI 中该验证仅以 Mock 实现执行,真实供应商实现的一致性通过独立在线验证执行,不进入默认离线 CI 门禁。
 
 #### Scenario: 切换实现
 - **WHEN** 组装层将注入的 Runtime 从 Mock 切换为任一真实供应商实现

@@ -7,18 +7,18 @@
 ## Requirements
 
 ### Requirement: 标准目录结构
-仓库必须(SHALL)采用固定的模块目录结构:`src/shared/` 存放公共类型与常量,`src/canvas/` 承载画布引擎,`src/agent/` 承载 Agent Runtime,`src/tools/` 承载工具协议与安全机制,`src/server/` 承载协同中继服务器,`src/app/` 为组装层。`src/shared/` 的任何改动必须(MUST)经过三人共同同意并以独立小 PR 合入。
+仓库必须(SHALL)采用固定的模块目录结构:`src/shared/` 存放公共类型与常量,`src/canvas/` 承载画布引擎,`src/agent/` 承载 Agent Runtime,`src/tools/` 承载工具协议与安全机制,`src/server/` 承载协同中继服务器,`src/app/` 为组装层。`src/shared/` 的公共契约改动必须(MUST)以独立小 PR 提出并经过维护者评审后合入。
 
 #### Scenario: 新增公共类型
-- **WHEN** 任一成员需要向 `src/shared/` 添加或修改类型定义
-- **THEN** 必须以独立小 PR 提出,并经过另外两人中至少一人 review 后才能合入 main
+- **WHEN** 贡献者需要向 `src/shared/` 添加或修改类型定义
+- **THEN** 必须以独立小 PR 提出,并经过至少一名维护者或协作者 review 后才能合入 main
 
-#### Scenario: 线内改动
-- **WHEN** 成员在自己负责的线目录(如 `src/canvas/`)内提交改动
-- **THEN** 只需按普通 PR 流程经另一人 review 后合入,无需三人共同同意
+#### Scenario: 单模块内改动
+- **WHEN** 贡献者在单个业务模块目录(如 `src/canvas/`)内提交改动
+- **THEN** 按普通 PR 流程经维护者或协作者 review 后合入
 
 ### Requirement: 代码规范与格式化
-仓库必须(SHALL)配置统一的 TypeScript 编译选项(tsconfig)、ESLint 规则与 Prettier 格式化配置,三者由成员 C 在脚手架 PR 中一次性完成。lint 必须以零错误为通过标准。
+仓库必须(SHALL)配置统一的 TypeScript 编译选项(tsconfig)、ESLint 规则与 Prettier 格式化配置,并在 CI 门禁中强制校验。lint 必须以零错误为通过标准。
 
 #### Scenario: PR 含 lint 错误
 - **WHEN** 一个 PR 引入的代码未通过 ESLint 检查

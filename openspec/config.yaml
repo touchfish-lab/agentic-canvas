@@ -9,7 +9,7 @@ context: |
   - 画布核心逻辑自研,禁止 tldraw、Excalidraw、react-flow、konva 等完整画布库;允许基础渲染库、LLM SDK、向量检索等局部能力
   - 必须接入真实大模型 API;Mock Agent 用于本地开发、自动化测试与无网络兜底
   - Agent Runtime 与 Tool Calling 协议必须抽象、可替换
-  模块与协作:画布引擎与协同通道、Agent Runtime 与检索、工具协议与安全机制;`src/shared/` 改动需三人同意,走独立小 PR
+  模块划分:画布引擎与协同通道(src/canvas)、Agent Runtime 与检索(src/agent)、工具协议与安全机制(src/tools)、同源宿主与持久化(src/server);`src/shared/` 公共契约改动优先走独立小 PR
   约定:代码注释用中文,术语与 identifier 保留英文;PR 必带对应测试;lint 以零错误为通过标准
 
 # Per-artifact rules (optional)
