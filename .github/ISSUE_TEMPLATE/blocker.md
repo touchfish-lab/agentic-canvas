@@ -24,7 +24,7 @@ assignees: ''
 
 ## 归属
 
-- 负责成员(按 TEAM_PLAN 第二节的分工):
+- 负责模块与成员:
 - 相关 issue / change:
 - 建议标签:`blocker`
 

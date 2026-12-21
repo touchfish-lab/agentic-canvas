@@ -5,11 +5,11 @@ schema: spec-driven
 # Add your tech stack, conventions, style guides, domain knowledge, etc.
 context: |
   技术选型:React + Vite + TypeScript + Zustand + 原生 SVG 渲染 + localStorage(仓库单包,server 为 Node + ws,独立 tsconfig,模型调用经 server 中转;详见 m0-foundation change 的 design D3/D5/D6/D7)
-  课题硬约束:
+  架构硬约束:
   - 画布核心逻辑自研,禁止 tldraw、Excalidraw、react-flow、konva 等完整画布库;允许基础渲染库、LLM SDK、向量检索等局部能力
   - 必须接入真实大模型 API;Mock Agent 用于本地开发、自动化测试与无网络兜底
   - Agent Runtime 与 Tool Calling 协议必须抽象、可替换
-  三线分工:成员 A 画布引擎与协同通道、成员 B Agent Runtime 与检索、成员 C 工具协议与安全机制;`src/shared/` 改动需三人同意,走独立小 PR
+  模块与协作:画布引擎与协同通道、Agent Runtime 与检索、工具协议与安全机制;`src/shared/` 改动需三人同意,走独立小 PR
   约定:代码注释用中文,术语与 identifier 保留英文;PR 必带对应测试;lint 以零错误为通过标准
 
 # Per-artifact rules (optional)
