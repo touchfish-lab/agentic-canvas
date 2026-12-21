@@ -10,7 +10,7 @@
 | 局域网开发 | `npm run dev:lan` | 只在可信网络中使用 |
 | 独立服务 | `npm start` | 先构建两端，再由 Node 监听 `0.0.0.0:8787`，提供 `dist/`、API 和 WebSocket |
 | 已构建产物 | `node build/server/server/index.js` | 先运行 `npm run build` 和 `npm run build:server`，从仓库根目录启动 |
-| 静态预览 | `npm run preview` | 用于前端检查。验收模型与协作请启动独立服务 |
+| 静态预览 | `npm run preview` | 用于前端检查。验证真实模型与协同请启动独立服务 |
 
 本机演示推荐 `HOST=127.0.0.1 npm start`。独立服务启动后可分别检查进程和数据库。
 
@@ -66,4 +66,4 @@ curl -fsS http://127.0.0.1:8787/api/db/health
 - 使用反向代理时保留 `/api/`、流式响应和 `/ws/collab` 升级。服务本身没有为公共多租户部署提供完整的账号隔离。对外暴露前需在宿主侧限制访问。
 - [Dockerfile](../Dockerfile) 和 [Compose](../docker-compose.yml) 提供另一种部署方式。执行 `docker compose up -d --build` 前，确保容器中的 `node` 用户对挂载的 `./.data` 有写权限。可选的 `local-llm` 配置启动 Ollama 服务，模型仍需单独准备并接入。
 
-[返回导览](README.md) · [正式验收](ACCEPTANCE.md)
+[返回导览](README.md) · [演示与提示词](DEMO.md)

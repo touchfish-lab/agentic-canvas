@@ -1,7 +1,7 @@
 # AGENTS.md · AI 协作工作指引
 
-> 适用于在本仓库工作的所有 AI Agent 与团队成员。
-> 项目简介见 [README.md](README.md);课题原文见 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md);三人分工、里程碑与协作计划见 [docs/history/TEAM_PLAN.md](docs/history/TEAM_PLAN.md)。
+> 适用于在本仓库工作的所有 AI Agent 与贡献者。
+> 项目简介见 [README.md](README.md);文档导览与源码地图见 [docs/README.md](docs/README.md)。
 > 仓库:https://github.com/touchfish-lab/agentic-canvas (Issues 与 Projects 看板均在仓库内)。
 
 ## 一、协作四则(每次开工都要走一遍)
@@ -26,8 +26,8 @@
 
 处理方式:
 
-- 提一个阻塞 issue,标题以 `[阻塞]` 开头,正文写清阻塞点、影响的任务、期望的解除条件与最晚解除时间,并指派给对应负责人(按 TEAM_PLAN 第二节的分工定位)。
-- 不要把本地临时替代实现当成正式方案悄悄合入:依赖未就绪时按 TEAM_PLAN 第五节「依赖未就绪时」对接口编程(用 Mock、fixture、内存版实现继续推进),把差异与假设记在该 issue 里。
+- 提一个阻塞 issue,标题以 `[阻塞]` 开头,正文写清阻塞点、影响的任务、期望的解除条件与最晚解除时间,并指派给对应模块负责人。
+- 不要把本地临时替代实现当成正式方案悄悄合入:依赖未就绪时应对接口编程(用 Mock、fixture、内存版实现继续推进),把差异与假设记在该 issue 里。
 - 阻塞解除后关闭 issue,并把结论回写到相关 issue 或 change 文档,让后来的人不必重新踩一遍。
 
 ### 3. Issue 要写到「接手即可开工、照做即可验收」的详细程度
@@ -87,9 +87,9 @@ npx -y @fission-ai/openspec@1.14.0 validate --all --strict
 
 ## 四、资料维护
 
-现行资料从[仓库导览](docs/README.md)进入。变更影响菜单、工具、配置或验收步骤时，在同一个 PR 中更新指南，运行 `npm run test:docs` 检查链接与命令。课题要求以[原文](docs/PROJECT_BRIEF.md)为准。
+现行资料从[文档导览](docs/README.md)进入。变更影响菜单、工具、配置或运行步骤时，在同一个 PR 中更新指南，运行 `npm run test:docs` 检查链接与命令。
 
-- [验收与复演](docs/ACCEPTANCE.md) · [演示说明](docs/DEMO.md) · [课程材料](docs/course/README.md)
-- [主规格](openspec/specs/) · [当前变更与归档](openspec/changes/) · [历史里程碑与截图](docs/history/README.md)
+- [运行与配置](docs/SETUP.md) · [演示与提示词](docs/DEMO.md) · [架构与上下文](docs/AGENT-ARCHITECTURE.md) · [工具协议与安全](docs/TOOLS-AND-SAFETY.md)
+- [测试与评测](docs/QA-AND-EVAL-FRAMEWORK.md) · [主规格](openspec/specs/) · [当前变更与归档](openspec/changes/)
 
-保留历史验收证据。旧路径、里程碑数字和过去的分工计划仅反映当时状态，当前任务请核对实际代码、Issues 和 PR。
+当前任务请以实际代码、Issues、PR 与 [OpenSpec 主规格](openspec/specs/)为准。

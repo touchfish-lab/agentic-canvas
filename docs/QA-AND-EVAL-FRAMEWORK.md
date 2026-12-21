@@ -1,6 +1,6 @@
 # 测试与评测
 
-[本次验证记录](VERIFICATION.md)列出本次实测数字。[CI 工作流](../.github/workflows/ci.yml)和 [npm 脚本](../package.json)定义持续运行的检查。
+[CI 工作流](../.github/workflows/ci.yml)和 [npm 脚本](../package.json)定义持续运行的自动化检查。
 
 ## 从零复跑
 
@@ -32,6 +32,6 @@ Linux 缺系统依赖时可用 `npx playwright install --with-deps chromium`。`
 - `npx -y @fission-ai/openspec@1.14.0 validate --all --strict` 检查主规格和当前变更。归档前后另行检查任务勾选、要求覆盖和合并顺序。
 - `npm audit --registry=https://registry.npmjs.org` 核对公开注册表当时公布的依赖告警。依赖审计与运行行为测试分别记录。
 
-## 联网验收
+## 联网模型测试
 
-先按[现场验收](ACCEPTANCE.md)检查真实模型与画布。如果需要自动化真机模型测试，先配置本机同源代理，给受控测试提供 `REAL_PROVIDER_BASE_URL` 和 `REAL_PROVIDER_MODEL`，再单独运行 `npm test -- src/app/__tests__/real-provider.e2e.test.tsx`。批量在线评测前先阅读 [CLI](../evals/cli.ts) 的供应商参数与用例范围。两者都可能产生费用。仅分享脱敏结果。
+先按[运行与配置](SETUP.md)和[演示与提示词](DEMO.md)在真实界面中验证模型与画布联动。如果需要自动化真机模型测试，先配置本机同源代理，给受控测试提供 `REAL_PROVIDER_BASE_URL` 和 `REAL_PROVIDER_MODEL`，再单独运行 `npm test -- src/app/__tests__/real-provider.e2e.test.tsx`。批量在线评测前先阅读 [CLI](../evals/cli.ts) 的供应商参数与用例范围。两者都可能产生费用，仅分享脱敏结果。
