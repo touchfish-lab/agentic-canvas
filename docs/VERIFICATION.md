@@ -26,7 +26,7 @@
 
 首次交付（#379）新增两轮在线对话，通过 Magpie 接入百炼 DeepSeek Flash。四次模型请求均返回 200。核对工具结果后点击撤回，元素内容与首轮完成时一致。[连续实录](media/live.mp4)保留 25.2 秒现场操作。[演示说明](DEMO.md)列出真实交互、已有画布和后期动效的范围。
 
-在线样例不能外推为其他账号、模型或私有网关的原环境验收。本次没有运行 Docker。课程汇报用 LibreOffice 逐页检查，另用编辑副本核对两张原生表格的保存与重开。没有使用 Windows PowerPoint 验证。课程实名及贡献比例留在团队提交副本中核定。
+在线样例不能外推为其他账号、模型或私有网关的原环境验收。本次没有运行 Docker。
 
 ## 课程设计定稿复验（2026 年 12 月 20 日）
 
@@ -56,3 +56,12 @@
 - 仓库版 1280 × 720，发布原片 1920 × 1080。均为 H.264、60 帧/秒、5,400 帧及 90 秒 AAC 立体声。两版全程解码。将解码音轨与混音源对照，95 处抽样窗口的相关峰值偏移均为 0 个采样点。
 - 按第 0 帧起算，首次发送、选中、再次发送、橙色反馈和撤回的画面变化分别落在第 250、500、700、750 和 900 帧。原始录屏用 Enter 发送，成片中按钮上的指针为后期提示。
 - 26 条画面说明覆盖全片。20.83 秒展示八套主题，依次进入三张特写。83.75–85.83 秒可见 48 张独立画布拼合的全景。镜头时长与在线模型耗时分开标注。
+
+### 发布资产与校验清单
+
+课程设计专用交付资产托管于 [course-design-2026-12-20 Release](https://github.com/touchfish-lab/agentic-canvas/releases/tag/course-design-2026-12-20)，全部 12 项文件的 SHA-256 校验值见 [SHA256SUMS.txt](https://github.com/touchfish-lab/agentic-canvas/releases/download/course-design-2026-12-20/SHA256SUMS.txt)：
+
+- **专用源码验收包**：`Agentic-Canvas-Course.zip`（仅含课程设计交付，不包含其他课程目录与运行时凭据）
+- **项目报告 PDF**：`Agentic-Canvas-Report.pdf`
+- **视频与字幕**：`Agentic-Canvas.mp4`（1080p 90 秒原片）、`Agentic-Canvas-live.mp4`（25.2 秒连续实录）、`Agentic-Canvas-Preview.mp4`、`Agentic-Canvas.zh-CN.srt`、`Agentic-Canvas-Cover.jpg`、`Agentic-Canvas-Music.wav`
+- **离线展映、画布与工程**：`Agentic-Canvas-Viewer.html`、`Agentic-Canvas-Boards.zip`（53 份可编辑 JSON）、`Agentic-Canvas-Studio.zip`（可重建剪辑工程及章节/素材清单）

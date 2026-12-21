@@ -1,7 +1,7 @@
 # AGENTS.md · AI 协作工作指引
 
 > 适用于在本仓库工作的所有 AI Agent 与团队成员。
-> 项目简介见 [README.md](README.md);课题原文见 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md);三人分工、里程碑与协作计划见 [docs/history/TEAM_PLAN.md](docs/history/TEAM_PLAN.md)。
+> 项目简介见 [README.md](README.md);课题原文见 [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md);历史分工与里程碑记录见 [docs/history/TEAM_PLAN.md](docs/history/TEAM_PLAN.md)。
 > 仓库:https://github.com/touchfish-lab/agentic-canvas (Issues 与 Projects 看板均在仓库内)。
 
 ## 一、协作四则(每次开工都要走一遍)
@@ -89,7 +89,7 @@ npx -y @fission-ai/openspec@1.14.0 validate --all --strict
 
 现行资料从[仓库导览](docs/README.md)进入。变更影响菜单、工具、配置或验收步骤时，在同一个 PR 中更新指南，运行 `npm run test:docs` 检查链接与命令。课题要求以[原文](docs/PROJECT_BRIEF.md)为准。
 
-- [验收与复演](docs/ACCEPTANCE.md) · [演示说明](docs/DEMO.md) · [课程材料](docs/course/README.md)
+- [验收与复演](docs/ACCEPTANCE.md) · [演示说明](docs/DEMO.md) · [项目报告](docs/PROJECT-REPORT.md) · [汇报方案](docs/PRESENTATION.md)
 - [主规格](openspec/specs/) · [当前变更与归档](openspec/changes/) · [历史里程碑与截图](docs/history/README.md)
 
 保留历史验收证据。旧路径、里程碑数字和过去的分工计划仅反映当时状态，当前任务请核对实际代码、Issues 和 PR。
