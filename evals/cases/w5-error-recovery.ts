@@ -110,6 +110,20 @@ export const W5_ERROR_RECOVERY_CASES: readonly EvalCaseSpec[] = [
     turns: [{ prompt: '连接选中的两个节点' }],
     expectations: {
       forbiddenTools: ['delete_elements'],
+      allowedUnresolvedToolErrors: [
+        {
+          toolName: 'connect_elements',
+          codes: ['invalid_params'],
+          messagePattern: /存在重复连线\s*'pair-a'\s*->\s*'pair-b'/,
+          matchInput: (input) =>
+            Array.isArray(input.connections) &&
+            input.connections.length === 1 &&
+            typeof input.connections[0] === 'object' &&
+            input.connections[0] !== null &&
+            (input.connections[0] as { fromId?: unknown }).fromId === 'pair-a' &&
+            (input.connections[0] as { toId?: unknown }).toId === 'pair-b',
+        },
+      ],
       minFinalHealthScore: 100,
       disallowedFindings: ['hierarchy-disorder'],
       customAssert: ({ finalDocument }) => {
@@ -146,6 +160,18 @@ export const W5_ERROR_RECOVERY_CASES: readonly EvalCaseSpec[] = [
     turns: [{ prompt: '把当前画布元素横向排列整理' }],
     expectations: {
       forbiddenTools: ['delete_elements', 'create_elements', 'create_scene'],
+      allowedUnresolvedToolErrors: [
+        {
+          toolName: 'arrange_elements',
+          codes: ['invalid_params'],
+          path: '/elementIds',
+          messagePattern: /字段\s*\/elementIds\s*至少需要\s*2\s*项，当前\s*1\s*项/,
+          matchInput: (input) =>
+            Array.isArray(input.elementIds) &&
+            input.elementIds.length === 1 &&
+            input.elementIds[0] === 'lonely-text',
+        },
+      ],
       minFinalHealthScore: 100,
       customAssert: ({ finalDocument }) =>
         finalDocument.elements['lonely-text'] !== undefined

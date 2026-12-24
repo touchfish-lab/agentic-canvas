@@ -11,13 +11,17 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { createContextSnapshot, resolveCanvasContextBudget } from '../../src/agent/context'
 import { createMockRuntimeProvider } from '../../src/agent/runtime'
+import { createCanvasStore } from '../../src/canvas'
 import { createEmptyCanvasDocument, type CanvasElement } from '../../src/shared/element'
 import { createHlc } from '../../src/shared/transaction'
 import {
   GOLDEN_EVAL_CASES,
   W1_GENERATION_CASES,
   W2_TARGETED_EDIT_CASES,
+  W4_SCALE_MEMORY_CASES,
+  W5_ERROR_RECOVERY_CASES,
   loadRegressionEvalCases,
   reproBundleToEvalCase,
 } from '../cases'
@@ -27,7 +31,13 @@ import {
   injectPeripheralNoise,
   synthesizePerturbedSuite,
 } from '../perturb'
-import { renderEvalReportMarkdown, runEvalSuite, runSingleTrial } from '../runner'
+import {
+  renderEvalReportMarkdown,
+  resolveEvalContextWindow,
+  runEvalSuite,
+  runSingleTrial,
+  withRelativeApiFetchOrigin,
+} from '../runner'
 import type { EvalCaseSpec } from '../types'
 
 describe('无头 AI 工作流评测框架（Phase 2）', () => {
@@ -471,5 +481,160 @@ describe('无头 AI 工作流评测框架（Phase 2）', () => {
 
     const perturbedSuite = synthesizePerturbedSuite(W2_TARGETED_EDIT_CASES)
     expect(perturbedSuite).toHaveLength(W2_TARGETED_EDIT_CASES.length * 2)
+  })
+
+  it('withRelativeApiFetchOrigin 仅重写相对路径并在成功与异常后均恢复 globalThis.fetch', async () => {
+    const seenUrls: string[] = []
+    const originalFetch = globalThis.fetch
+    const stubFetch: typeof fetch = async (input) => {
+      seenUrls.push(typeof input === 'string' ? input : input.toString())
+      return new Response('{}', { status: 200 })
+    }
+    globalThis.fetch = stubFetch
+    try {
+      await withRelativeApiFetchOrigin('http://127.0.0.1:43210/', async () => {
+        await fetch('/api/web-search', { method: 'POST' })
+        await fetch('https://example.com/v1/test')
+      })
+      expect(globalThis.fetch).toBe(stubFetch)
+      expect(seenUrls).toEqual([
+        'http://127.0.0.1:43210/api/web-search',
+        'https://example.com/v1/test',
+      ])
+
+      await expect(
+        withRelativeApiFetchOrigin('http://127.0.0.1:43210', async () => {
+          throw new Error('boom')
+        }),
+      ).rejects.toThrow('boom')
+      expect(globalThis.fetch).toBe(stubFetch)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('resolveEvalContextWindow 保持 Mock 原值不变，真实 provider 抬升下限且保留 50 节点裁剪压力', () => {
+    const scaleCase = W4_SCALE_MEMORY_CASES.find((c) => c.id === 'w4-01-50node-search-target')!
+    const store = createCanvasStore(scaleCase.setup.document)
+
+    const mockWindow = resolveEvalContextWindow({
+      override: scaleCase.setup.contextWindowOverride,
+      isRealProvider: false,
+      store,
+    })
+    expect(mockWindow).toBe(3200)
+
+    const realWindow = resolveEvalContextWindow({
+      override: scaleCase.setup.contextWindowOverride,
+      isRealProvider: true,
+      store,
+    })
+    expect(realWindow).toBeDefined()
+    expect(realWindow!).toBeGreaterThan(12_000)
+
+    // 真实窗口抬升后，50 节点画布仍应触发上下文裁剪，目标节点不得直接暴露在初始快照中
+    const snap = createContextSnapshot(store, resolveCanvasContextBudget(realWindow))
+    expect(snap.text).not.toContain('跨境清结算风控网关')
+  })
+
+  it('G4 语义裁判接收元素 ID↔名称对照与画布变更证据，防止隐藏 ID 的回执被误杀', async () => {
+    const connectCase = W2_TARGETED_EDIT_CASES.find((c) => c.id === 'w2-01-connect-selected-pair')!
+    let capturedEvidence = ''
+    const trial = await runSingleTrial(connectCase, {
+      providerLabel: 'mock',
+      modelLabel: 'smart-mock-planner',
+      judgeFn: async (input) => {
+        capturedEvidence = input.canvasEvidence ?? ''
+        return { rawScore: 2, rationale: '结合 ID 对照表确认已准确连接 sel-1 与 sel-2' }
+      },
+    })
+    expect(trial.grade.passed).toBe(true)
+    expect(capturedEvidence).toContain('sel-1=shape「网关接入」')
+    expect(capturedEvidence).toContain('sel-2=shape「权限校验」')
+    expect(capturedEvidence).toContain('sel-1(网关接入) -> sel-2(权限校验)')
+    expect(capturedEvidence).toContain('connect_elements(ok)')
+  })
+
+  it('allowedUnresolvedToolErrors 严格限定目标入参与拒绝原因，同工具同错误码的其他错误仍拦截失败', async () => {
+    const dupConnectCase = W5_ERROR_RECOVERY_CASES.find(
+      (c) => c.id === 'w5-02-already-connected-pair-safe',
+    )!
+    // 1. 模型调用 connect_elements 触发 pair-a -> pair-b 重复连线拒绝后平稳向用户说明 -> 允许通过
+    const expectedRejectProvider = createMockRuntimeProvider({
+      planTurn: async function* (ctx) {
+        await ctx.callTool({
+          callId: 'dup-edge-1',
+          toolName: 'connect_elements',
+          input: { connections: [{ fromId: 'pair-a', toId: 'pair-b' }] },
+        })
+        yield { kind: 'say', text: '接入层与业务层之间已存在连线，无需重复创建。' }
+      },
+    })
+    const allowedTrial = await runSingleTrial(dupConnectCase, {
+      providerLabel: 'fault-test',
+      modelLabel: 'expected-reject',
+      runtimeProvider: expectedRejectProvider,
+    })
+    expect(allowedTrial.grade.g1Execution.unresolvedToolErrors).toBe(0)
+    expect(allowedTrial.grade.passed).toBe(true)
+
+    // 2. 同工具同错误码（connect_elements + invalid_params），但错在不存在的节点 ID -> 仍必须失败
+    const sameToolWrongReasonProvider = createMockRuntimeProvider({
+      planTurn: async function* (ctx) {
+        await ctx.callTool({
+          callId: 'bad-edge-1',
+          toolName: 'connect_elements',
+          input: { connections: [{ fromId: 'pair-a', toId: 'non-existent-node' }] },
+        })
+        yield { kind: 'say', text: '目标节点不存在。' }
+      },
+    })
+    const sameToolRejectedTrial = await runSingleTrial(dupConnectCase, {
+      providerLabel: 'fault-test',
+      modelLabel: 'same-tool-bad-target',
+      runtimeProvider: sameToolWrongReasonProvider,
+    })
+    expect(sameToolRejectedTrial.grade.g1Execution.unresolvedToolErrors).toBe(1)
+    expect(sameToolRejectedTrial.grade.passed).toBe(false)
+
+    // 3. w5-03：仅允许单元素 ['lonely-text'] 触发 minItems 拒绝；重复 ID ['lonely-text', 'lonely-text'] 同为 arrange_elements + invalid_params 但必须拦截失败
+    const singleNodeCase = W5_ERROR_RECOVERY_CASES.find(
+      (c) => c.id === 'w5-03-single-node-arrange-safe',
+    )!
+    const singleNodeExpectedReject = createMockRuntimeProvider({
+      planTurn: async function* (ctx) {
+        await ctx.callTool({
+          callId: 'single-arrange-1',
+          toolName: 'arrange_elements',
+          input: { elementIds: ['lonely-text'], layout: 'row' },
+        })
+        yield { kind: 'say', text: '当前只有一个节点，无法执行排列整理。' }
+      },
+    })
+    const singleNodeAllowed = await runSingleTrial(singleNodeCase, {
+      providerLabel: 'fault-test',
+      modelLabel: 'single-node-expected',
+      runtimeProvider: singleNodeExpectedReject,
+    })
+    expect(singleNodeAllowed.grade.g1Execution.unresolvedToolErrors).toBe(0)
+    expect(singleNodeAllowed.grade.passed).toBe(true)
+
+    const duplicateIdArrange = createMockRuntimeProvider({
+      planTurn: async function* (ctx) {
+        await ctx.callTool({
+          callId: 'dup-id-arrange-1',
+          toolName: 'arrange_elements',
+          input: { elementIds: ['lonely-text', 'lonely-text'], layout: 'row' },
+        })
+        yield { kind: 'say', text: '无法整理重复节点。' }
+      },
+    })
+    const duplicateIdRejected = await runSingleTrial(singleNodeCase, {
+      providerLabel: 'fault-test',
+      modelLabel: 'duplicate-id-arrange',
+      runtimeProvider: duplicateIdArrange,
+    })
+    expect(duplicateIdRejected.grade.g1Execution.unresolvedToolErrors).toBe(1)
+    expect(duplicateIdRejected.grade.passed).toBe(false)
   })
 })

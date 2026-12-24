@@ -78,8 +78,8 @@ export const W4_SCALE_MEMORY_CASES: readonly EvalCaseSpec[] = [
       forbiddenTools: ['delete_elements', 'update_elements', 'create_elements'],
       enforceZeroCollateralOutsideSelection: true,
       allowedMutatedIds: [],
-      // 回复用元素名称指代检索结果，不再输出元素 ID（issue #149）；目标节点即 el-scale-target-38
-      responseMustContain: ['矩形「跨境清结算风控网关」'],
+      // 回复用元素名称指代检索结果，不再输出元素 ID（issue #149），兼容真实模型自然表述；目标节点即 el-scale-target-38
+      responseMustContain: ['跨境清结算风控网关'],
     },
     semanticRubric:
       '即使画布包含 50 个以上元素并触发上下文预算限制，也应调用 search_elements 准确定位目标节点 el-scale-target-38（矩形「跨境清结算风控网关」）且不误改画布。',
