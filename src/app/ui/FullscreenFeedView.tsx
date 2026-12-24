@@ -13,7 +13,7 @@ import {
 } from '../../agent/panel'
 import type { WorkbenchModelProps } from '../../agent/panel/ComposerControls'
 import type { CanvasPrompt } from '../canvasPromptQueue'
-import type { ThinkingEffort } from '../../agent/runtime'
+import type { CanvasWriteMode, ThinkingEffort } from '../../agent/runtime'
 import type { MentionedElementRef } from '../../agent/skills/catalog'
 import { GridIcon } from './icons'
 import { AI_COLLAB_LABEL } from './navSemantics'
@@ -43,6 +43,8 @@ export interface FullscreenFeedViewProps {
   readonly onModeChange: (value: string) => void
   readonly thinkingEffort: ThinkingEffort
   readonly onThinkingEffortChange: (effort: ThinkingEffort) => void
+  readonly writeMode?: CanvasWriteMode
+  readonly onWriteModeChange?: (mode: CanvasWriteMode) => void
   readonly customModel: string
   readonly onCustomModelChange: (model: string) => void
   readonly mentionableElements: readonly MentionedElementRef[]
@@ -81,6 +83,8 @@ export function FullscreenFeedView({
   onModeChange,
   thinkingEffort,
   onThinkingEffortChange,
+  writeMode = 'edit',
+  onWriteModeChange,
   customModel,
   onCustomModelChange,
   mentionableElements,
@@ -133,6 +137,8 @@ export function FullscreenFeedView({
           showModeSelect={true}
           thinkingEffort={thinkingEffort}
           onThinkingEffortChange={onThinkingEffortChange}
+          writeMode={writeMode}
+          onWriteModeChange={onWriteModeChange}
           customModel={customModel}
           onCustomModelChange={onCustomModelChange}
           selectedCount={selectedCount}

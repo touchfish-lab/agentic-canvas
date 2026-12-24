@@ -5,6 +5,7 @@ import type { ScriptedRuntime } from '../../../shared/agent-runtime'
 import type { AttributedTransaction, CanvasOperation } from '../../../shared/transaction'
 import { AgentHarness } from '../../harness'
 import { createMockRuntimeProvider, createOpenAICompatibleProvider } from '..'
+import type { ProviderRuntime } from '../providers/runtime'
 
 const node = (id: string, text: string) => ({
   id,
@@ -152,45 +153,54 @@ async function exercise(
   for await (const e of harness.send(mode === 'cascade' ? '删除前置节点' : '添加真实提交卡片'))
     if (e.kind === 'text-delta') text += e.text
   expect(calls).toBe(2)
-  return { text, snapshot: store.getSnapshot() }
+  const summary = (panelDeps.runtime as ProviderRuntime).lastReceiptSummary
+  return { text, summary, snapshot: store.getSnapshot() }
 }
 
-it('工具多报人工对象时只认领真实提交', async () => {
-  const { text, snapshot } = await exercise('extra')
+it('工具多报人工对象时只认领真实提交且完整保留模型回复原文', async () => {
+  const { text, summary, snapshot } = await exercise('extra')
   expect(snapshot.transactions.map((t) => t.origin)).toEqual(['agent', 'user'])
-  expect(text).toBe('本轮实际改动\n• 新增「真实提交」')
-  expect(text).not.toContain('人工创建')
+  expect(text).toBe('已完成所有修改。')
+  expect(summary?.changes).toEqual(['新增「真实提交」'])
+  expect(summary?.changes.join('\n')).not.toContain('人工创建')
 })
-it('中间件返回同轮伪事务不能认领用户写入', async () => {
-  const { text, snapshot } = await exercise('fake')
+it('中间件返回同轮伪事务不能认领用户写入，并在事实摘要标记未核实写入', async () => {
+  const { text, summary, snapshot } = await exercise('fake')
   expect(snapshot.transactions.map((t) => t.origin)).toEqual(['user'])
-  expect(text).not.toContain('人工创建')
-  expect(text).toContain('缺少本轮有效写入凭据')
+  expect(text).toBe('已完成所有修改。')
+  expect(summary?.changed).toBe(false)
+  expect(summary?.hasUnverifiedWrite).toBe(true)
+  expect(summary?.changes.join('\n')).not.toContain('人工创建')
 })
 it('提交与工具返回之间用户已改写，不把新文案当成 Agent 写入', async () => {
-  const { text, snapshot } = await exercise('overwrite')
+  const { text, summary, snapshot } = await exercise('overwrite')
   expect(Object.values(snapshot.document.elements)[0]).toMatchObject({ text: '人工重写' })
-  expect(text).not.toContain('人工重写')
-  expect(text).toContain('部分对象随后发生变化')
+  expect(text).toBe('已完成所有修改。')
+  expect(summary?.externallyModified).toBe(true)
+  expect(summary?.changes.join('\n')).not.toContain('人工重写')
 })
 it('工具漏报时仍核对实际级联删除', async () => {
-  const { text, snapshot } = await exercise('cascade')
+  const { text, summary, snapshot } = await exercise('cascade')
   expect(Object.keys(snapshot.document.elements)).toEqual(['b'])
-  expect(text).toContain('删除原件「前置」')
-  expect(text).toContain('删除原件「前置 → 后续」')
+  expect(text).toBe('已完成所有修改。')
+  expect(summary?.changes).toContain('删除原件「前置」')
+  expect(summary?.changes).toContain('删除原件「前置 → 后续」')
 })
 
 it.each(['nested', 'independent'] as const)(
   '同步订阅者改写时保留独立的提交证据 %s',
   async (mode) => {
-    const { text, snapshot } = await exercise(mode)
+    const { text, summary, snapshot } = await exercise(mode)
     expect(snapshot.transactions.map((t) => t.origin)).toEqual(['agent', 'user'])
-    expect(text).not.toContain('缺少本轮有效写入凭据')
-    expect(text).not.toContain('人工')
+    expect(text).toBe('已完成所有修改。')
+    expect(summary?.hasUnverifiedWrite).toBe(false)
+    expect(summary?.changes.join('\n')).not.toContain('人工')
     if (mode === 'nested') {
-      expect(text).toContain('部分对象随后发生变化')
-      expect(text).not.toContain('新增')
-    } else expect(text).toBe('本轮实际改动\n• 新增「真实提交」')
+      expect(summary?.externallyModified).toBe(true)
+      expect(summary?.changed).toBe(false)
+    } else {
+      expect(summary?.changes).toEqual(['新增「真实提交」'])
+    }
   },
 )
 

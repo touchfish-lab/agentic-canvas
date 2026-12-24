@@ -2,7 +2,7 @@
  * 工作台可持久化选项配置：思考强度、自定义模型覆盖、三态外观主题与用户昵称。
  */
 
-import type { ThinkingEffort } from '../agent/runtime'
+import { parseCanvasWriteMode, type CanvasWriteMode, type ThinkingEffort } from '../agent/runtime'
 import {
   DEFAULT_DARK_PRESET,
   DEFAULT_LIGHT_PRESET,
@@ -17,6 +17,7 @@ export type WorkbenchTheme = WorkspaceTheme
 
 export interface WorkbenchPreferences {
   readonly thinkingEffort: ThinkingEffort
+  readonly writeMode: CanvasWriteMode
   readonly customModel: string
   readonly extraModelsByProvider: Readonly<Record<string, readonly string[]>>
   readonly theme: WorkbenchTheme
@@ -29,6 +30,7 @@ export const WORKBENCH_PREFS_KEY = 'ac::workbench::prefs::v1'
 
 export const DEFAULT_WORKBENCH_PREFERENCES: WorkbenchPreferences = {
   thinkingEffort: 'none',
+  writeMode: 'edit',
   customModel: '',
   extraModelsByProvider: {},
   theme: 'system',
@@ -95,6 +97,7 @@ export function loadWorkbenchPreferences(): WorkbenchPreferences {
       thinkingEffort:
         normalizeThinkingEffort(parsed.thinkingEffort) ??
         DEFAULT_WORKBENCH_PREFERENCES.thinkingEffort,
+      writeMode: parseCanvasWriteMode(parsed.writeMode),
       customModel:
         typeof parsed.customModel === 'string'
           ? parsed.customModel.trim()

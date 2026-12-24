@@ -1,6 +1,7 @@
 /** 通用 provider Runtime:在 adapter 之上实现 tool-call ↔ resume 循环和多轮消息。 */
 
-import { EditReceipt } from '../../quality/edit-receipt'
+import { EditReceipt, type FactReceiptSummary } from '../../quality/edit-receipt'
+import { isReadOnlyToolName } from '../../../tools/read-only'
 import type { AttributedTransaction } from '../../../shared/transaction'
 import type { CanvasDocument } from '../../../shared/element'
 import { normalizeUserInput } from '../../userInput'
@@ -27,6 +28,7 @@ import { ProviderRequestError } from './errors'
 import { AnthropicAdapter, type AnthropicOptions } from './anthropic'
 import { OpenAICompatibleAdapter, type OpenAICompatibleOptions } from './openai'
 import type {
+  CanvasWriteMode,
   ProviderAdapter,
   ProviderMessage,
   ProviderStreamEvent,
@@ -99,6 +101,10 @@ function toolResultContent(result: ToolExecutionResult): string {
   return summary
 }
 
+export function parseCanvasWriteMode(value: unknown): CanvasWriteMode {
+  return value === 'ask' ? 'ask' : 'edit'
+}
+
 export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private readonly adapter: ProviderAdapter
   private readonly model: string
@@ -109,6 +115,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   private readonly budget
   private readonly enableLlmSummary: boolean
   private readonly thinkingEffort: ThinkingEffort | undefined
+  private readonly readOnly: boolean
   private planner: StepPlanner = planStep
   private generatedSummary: string | undefined
   private overflowSummaryAttempted = false
@@ -133,6 +140,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     budgetOptions: TokenBudgetOptions & {
       readonly enableLlmSummary?: boolean
       readonly thinkingEffort?: ThinkingEffort
+      readonly readOnly?: boolean
     } = {},
   ) {
     this.adapter = adapter
@@ -141,6 +149,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.budget = resolveTokenBudget(model, budgetOptions)
     this.enableLlmSummary = budgetOptions.enableLlmSummary ?? false
     this.thinkingEffort = budgetOptions.thinkingEffort
+    this.readOnly = budgetOptions.readOnly === true
   }
 
   /** 当前 step 的 messages/system/tool 预算视图;压缩只影响请求,不删除内部完整历史。 */
@@ -151,18 +160,17 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     readonly request: RequestAssembly
     readonly plan: CompactionPlan
   } {
-    const base =
+    const system =
       this.recoveryUsed === 'tool-arguments'
         ? [this.systemContext, retryToolCall && RETRY_TOOL_CALL, SPLIT_BATCHES]
             .filter(Boolean)
             .join('\n')
         : this.systemContext
-    const system = this.repair ? [base, this.repair].filter(Boolean).join('\n') : base
     const planned = this.planner({
       provider: this.adapter.id,
       model: this.model,
       messages: this.messages,
-      tools: this.registry.list(),
+      tools: this.tools(),
       ...(system === undefined ? {} : { system }),
       ...(this.contextHash === undefined ? {} : { contextHash: this.contextHash }),
       budget: this.budget,
@@ -174,7 +182,8 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   }
 
   tools() {
-    return this.registry.list()
+    const all = this.registry.list()
+    return this.readOnly ? all.filter((def) => isReadOnlyToolName(def.name)) : all
   }
 
   /** 由 Harness 注入;缺省使用内置 planner,方便独立测试 Runtime。 */
@@ -191,8 +200,6 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   injectSteer(text: string): void {
     const content = normalizeUserInput(text)
     if (!this.active || content === '') return
-    // turn-started 也可以排队，此时 beginTurn 还未创建回执。
-    this.onSteerQueued(content)
     const formatted = `${LIVE_STEER_PREFIX} ${content}`
     // 连续多条实时纠偏合并为单条 user 消息，避免严格交替协议（如 deepseek-reasoner / Anthropic）报 400
     const last = this.messages.at(-1)
@@ -221,21 +228,20 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
   private readCanvas?: () => CanvasDocument
   private receipt?: EditReceipt
-  private repair?: string
+  private lastSummary?: FactReceiptSummary
   get currentReceipt() {
     return this.receipt
+  }
+  get lastReceiptSummary() {
+    return this.lastSummary
   }
 
   setCanvasReader(read: () => CanvasDocument) {
     this.readCanvas = read
   }
 
-  onSteerQueued(text: string) {
-    this.repair = undefined
-    this.receipt?.steer(text)
-  }
-
   allowsCanvasWrite(tx: AttributedTransaction) {
+    if (this.readOnly && tx.origin === 'agent') return false
     return this.receipt?.canApply(tx) ?? true
   }
 
@@ -257,13 +263,13 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     if (this.active) throw new Error('上一轮 Agent 仍在执行')
     this.active = true
     this.stepMode = true
-    this.repair = undefined
     const episode = createEpisodeId()
     this.recoveryUsed = undefined
     this.turnEpisode = episode
     this.receipt = this.readCanvas
-      ? new EditReceipt(input.message, this.readCanvas, episode)
+      ? new EditReceipt({ read: this.readCanvas, episode, readOnly: this.readOnly })
       : undefined
+    this.lastSummary = undefined
     this.systemContext = input.context
     this.contextHash = input.contextHash
     this.compactionSignature = undefined
@@ -383,7 +389,6 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         return
       }
 
-      const verification = this.receipt?.verify ? this.receipt : undefined
       const textChunks: string[] = []
       const calls: ToolCall[] = []
       let emittedArgs = false
@@ -392,7 +397,6 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         for await (const event of this.streamResponse(prepared.request)) {
           if (event.kind === 'request') {
             calls.length = 0
-            if (verification) textChunks.length = 0
             if (thinkingOpen) yield { kind: 'thinking-done' }
             thinkingOpen = false
             yield event
@@ -405,7 +409,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
               yield { kind: 'thinking-done' }
             }
             textChunks.push(event.text)
-            if (!verification) yield { kind: 'text-delta', text: event.text }
+            yield { kind: 'text-delta', text: event.text }
           } else if (event.kind === 'tool-call-args-delta') {
             emittedArgs = true
             if (thinkingOpen) {
@@ -528,26 +532,15 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
       }
 
       let text = textChunks.join('')
-      if (verification && calls.length) {
-        const count = verification.progress(text)
-        text = count || (text && verification.allowsWrite ? '正在核对修改。' : '')
-        if (text) yield { kind: 'text-delta', text }
-      }
-      this.repair = undefined
       if (calls.length === 0) {
-        if (verification) {
-          const verdict = verification.finish(textChunks.join(''))
-          if (verdict.repair) {
-            this.repair = verdict.repair
-            yield {
-              kind: 'step-done',
-              hasToolCalls: false,
-              repair: verdict.repair,
-            }
-            return
+        if (this.receipt) {
+          const verdict = this.receipt.finish(text)
+          this.lastSummary = verdict.summary
+          if (verdict.appendix) {
+            const addition = text.trim() === '' ? verdict.appendix : `\n\n${verdict.appendix}`
+            text += addition
+            yield { kind: 'text-delta', text: addition }
           }
-          text = verdict.text
-          if (text) yield { kind: 'text-delta', text }
         }
         if (text !== '') {
           this.messages.push({ role: 'assistant', content: text })
@@ -576,10 +569,12 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   }
 
   endTurn(): void {
+    if (this.receipt && this.lastSummary === undefined) {
+      this.lastSummary = this.receipt.summarize()
+    }
     this.active = false
     this.stepMode = false
     this.receipt = undefined
-    this.repair = undefined
     this.preparedStep = undefined
     this.buffered.clear()
   }
@@ -854,6 +849,7 @@ export function createOpenAICompatibleProvider(
     createRuntime: (deps) => {
       const model = deps.config.model ?? 'gpt-4o-mini'
       const thinkingEffort = parseThinkingEffort(deps.config.options?.thinkingEffort)
+      const readOnly = parseCanvasWriteMode(deps.config.options?.writeMode) === 'ask'
       return new ProviderRuntime(
         new OpenAICompatibleAdapter({
           ...options,
@@ -869,6 +865,7 @@ export function createOpenAICompatibleProvider(
             ? {}
             : { outputTokens: deps.config.outputTokens }),
           ...(thinkingEffort === undefined ? {} : { thinkingEffort }),
+          ...(readOnly ? { readOnly: true } : {}),
           enableLlmSummary: true,
         },
       )
@@ -882,6 +879,7 @@ export function createAnthropicProvider(options: AnthropicOptions = {}): AgentRu
     createRuntime: (deps) => {
       const model = deps.config.model ?? 'claude-sonnet-4-20250514'
       const thinkingEffort = parseThinkingEffort(deps.config.options?.thinkingEffort)
+      const readOnly = parseCanvasWriteMode(deps.config.options?.writeMode) === 'ask'
       return new ProviderRuntime(
         new AnthropicAdapter({
           ...options,
@@ -897,6 +895,7 @@ export function createAnthropicProvider(options: AnthropicOptions = {}): AgentRu
             ? {}
             : { outputTokens: deps.config.outputTokens }),
           ...(thinkingEffort === undefined ? {} : { thinkingEffort }),
+          ...(readOnly ? { readOnly: true } : {}),
           enableLlmSummary: true,
         },
       )

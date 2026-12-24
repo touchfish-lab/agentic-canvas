@@ -26,7 +26,7 @@ import {
   type Ref,
 } from 'react'
 import type { AgentImage } from '../../shared/agent-runtime'
-import type { ThinkingEffort } from '../runtime/providers/types'
+import type { CanvasWriteMode, ThinkingEffort } from '../runtime/providers/types'
 import {
   composePromptWithContext,
   findCanvasSkill,
@@ -179,6 +179,8 @@ export interface CanvasCommandBarProps {
   readonly onOpenFlawedOrderSample: () => void
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
+  readonly writeMode?: CanvasWriteMode
+  readonly onWriteModeChange?: (mode: CanvasWriteMode) => void
   readonly modelControls?: WorkbenchModelProps
   readonly customModel?: string
   readonly onCustomModelChange?: (model: string) => void
@@ -214,6 +216,8 @@ export function CanvasCommandBar({
   onOpenFlawedOrderSample,
   thinkingEffort = 'none',
   onThinkingEffortChange,
+  writeMode = 'edit',
+  onWriteModeChange,
   modelControls,
   quickActionHint,
   liveStatusMirroredInDrawer = false,
@@ -1054,13 +1058,18 @@ export function CanvasCommandBar({
             >
               <PaperclipIcon size={14} />
             </button>
-            {(modelControls !== undefined || onThinkingEffortChange !== undefined) && (
+            {(modelControls !== undefined ||
+              onThinkingEffortChange !== undefined ||
+              onWriteModeChange !== undefined) && (
               <>
                 <span className="command-bar-divider" aria-hidden="true" />
                 <WorkbenchControls
                   model={modelControls}
                   effort={thinkingEffort}
                   onEffort={onThinkingEffortChange}
+                  writeMode={writeMode}
+                  onWriteMode={onWriteModeChange}
+                  disabled={busy}
                 />
               </>
             )}

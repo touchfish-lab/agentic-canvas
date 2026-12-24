@@ -6,7 +6,7 @@ import {
   buildUserCreateTransaction,
 } from '../../../canvas/interactions/userTransactions'
 import { directedConnector } from '../../../canvas/layout/connectorDirection'
-import { differences, contentGaps } from '../../quality/receipt-facts'
+import { differences } from '../../quality/receipt-facts'
 import { providerFlow } from '../selectedFlow'
 
 const prompt =
@@ -22,7 +22,7 @@ it.each([
   [{ arrowStart: true, arrowEnd: false }, false, '设计 → 需求'],
   [{ arrowStart: true, arrowEnd: true }, false, '需求 ↔ 设计'],
   [{ arrowEnd: false }, false, '需求 — 设计'],
-] as const)('按箭头核对选区连线、落图回执和插入依赖 %j', (style, correct, caption) => {
+] as const)('按箭头核对选区连线与落图差异 %j', (style, correct, caption) => {
   const store = createCanvasStore()
   store.applyTransaction(buildUserCreateTransaction(cards))
   const before = store.getDocument()
@@ -42,18 +42,6 @@ it.each([
   const after = store.getDocument()
   expect(flow.receipt('flow').includes('已连接')).toBe(correct)
   expect(differences(before, after, new Set([link.id]))).toEqual(['新增「' + caption + '」'])
-  const old = buildConnectorElement(cards[1]!, cards[3]!, 'right', 'left')
-  const original = {
-    ...before,
-    elements: { [old.id]: old, [cards[1]!.id]: cards[1]!, [cards[3]!.id]: cards[3]! },
-  }
-  const evidence = contentGaps(
-    '在「需求」和「开发」之间插入「设计」',
-    after,
-    original,
-    new Set([cards[2]!.id]),
-  )
-  expect(evidence.missing.length === 0 && evidence.unknown.length === 0).toBe(correct)
 })
 
 it('起点箭头与反向存储可以表达正确顺序，重复读取不会再次反转', () => {

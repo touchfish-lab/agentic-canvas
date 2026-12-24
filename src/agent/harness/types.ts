@@ -133,7 +133,6 @@ export type HarnessEvent =
     }
   | {
       readonly kind: 'request'
-      readonly repair?: string
       readonly turnId: string
       readonly provider: string
       readonly model: string
@@ -175,15 +174,7 @@ export interface AgentHarnessDeps {
   readonly editReceipt?: (
     turnId: string,
   ) =>
-    | Pick<
-        EditReceipt,
-        | 'settle'
-        | 'hasNewConnector'
-        | 'deletedIds'
-        | 'allowsReflow'
-        | 'steer'
-        | 'hasRejectedMindmap'
-      >
+    | Pick<EditReceipt, 'settle' | 'hasNewConnector' | 'deletedIds' | 'hasRejectedMindmap'>
     | undefined
   readonly localPlan?: (input: string, retryIds?: readonly string[]) => AgentRuntime | undefined
   /** 工具执行桥接:与现有 AgentPanelDeps 同形,由组装层注入。 */

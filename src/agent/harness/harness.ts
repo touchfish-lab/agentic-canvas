@@ -229,18 +229,6 @@ export class AgentHarness {
         result = abortedToolResult(effectiveCall)
       } else if (before.kind === 'block') {
         result = before.result
-      } else if (
-        effectiveCall.toolName === 'reflow_scene' &&
-        this.editReceipt?.(turnId)?.allowsReflow === false
-      ) {
-        // 核对中间件改写后的实际工具，两个运行入口均在审批和执行前拦截。
-        result = {
-          ok: false,
-          toolName: effectiveCall.toolName,
-          callId: effectiveCall.callId,
-          code: 'invalid_params',
-          message: '本轮禁止重排场景，请保留现有图面。',
-        }
       } else {
         try {
           result = await this.executeTool(effectiveCall, episode, controller.signal)
@@ -467,9 +455,6 @@ export class AgentHarness {
     if (!this.supportsSteering()) return false
     const text = normalizeUserInput(raw)
     if (text === '') return false
-    if (isSteppableRuntime(this.runtime) && this.runtime.onSteerQueued)
-      this.runtime.onSteerQueued(text)
-    else this.editReceipt?.(this.activeTurn.id)?.steer(text)
     this.steerQueue.push(text)
     this.emit({ kind: 'steer-queued', turnId: this.activeTurn.id, text })
     return true
@@ -652,14 +637,11 @@ export class AgentHarness {
           }
 
           case 'text-delta':
-            // 对话入口没有分步核验。导图仍超限时只在收尾展示本地结算结果。
-            if (this.editReceipt?.(turnId)?.hasRejectedMindmap) break
             if (event.text.trim()) turn.answered = true
             yield this.emit({ kind: 'text-delta', turnId, text: event.text })
             break
 
           case 'text-done':
-            if (this.editReceipt?.(turnId)?.hasRejectedMindmap) break
             yield this.emit({ kind: 'text-done', turnId })
             break
 
@@ -917,7 +899,6 @@ export class AgentHarness {
       const loopGuard = createLoopGuard(this.maxConsecutiveToolErrors)
       const convergence = turnConvergence(this.maxInvalidParameterErrors)
       let latestContext = turnContext
-      let repair: string | undefined
 
       while (true) {
         if (this.hasTurnTimedOut(turn)) {
@@ -929,7 +910,6 @@ export class AgentHarness {
 
         // 每步 prepareStep 前排空用户运行中发送的实时 Steering 纠偏指令
         for (const steerEvent of this.drainPendingSteers(turnId, step, runtime, latestContext)) {
-          repair = undefined
           yield steerEvent
         }
 
@@ -966,7 +946,6 @@ export class AgentHarness {
         yield this.emit({
           kind: 'request',
           turnId,
-          ...(repair ? { repair } : {}),
           provider: prepared.request.provider,
           model: prepared.request.model,
           toolNames: prepared.request.toolNames,
@@ -992,7 +971,6 @@ export class AgentHarness {
           return
         }
 
-        repair = undefined
         let hasTools = false
         let stepHadError = false
         let loopDetectedMessage: string | null = null
@@ -1165,7 +1143,6 @@ export class AgentHarness {
               break
             }
             case 'step-done':
-              repair = event.repair
               break
           }
         }
@@ -1204,8 +1181,7 @@ export class AgentHarness {
           return
         }
         const reachedMaxSteps = this.maxSteps !== null && step >= this.maxSteps
-        if (repair && !reachedMaxSteps) continue
-        if (!hasTools && !repair) {
+        if (!hasTools) {
           // 若在纯文本输出期间收到了用户的实时 Steering 且仍在预算内，则继续下一步响应纠偏
           if (this.steerQueue.length > 0 && !reachedMaxSteps && !this.hasTurnTimedOut(turn)) {
             continue

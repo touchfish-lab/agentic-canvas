@@ -449,7 +449,6 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
   expect(await turnStatus(page, source!)).toBe('interrupted')
   expect(requests).toEqual([{ prompt, repair: false }])
   await bubble.getByRole('button', { name: '重试' }).click()
-  // #371 对只返回文本的绘图请求在同一轮内补救一次，不能把补救误当作重复重试。
   await expect.poll(() => turnStatus(page, source!)).toBe('finished')
   const retried = await ledger(page, source!)
   expect(retried.ids).toEqual([])
@@ -458,13 +457,11 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
     { status: 'finished', errors: [], writes: [] },
   ])
   await expect(page.locator('.agent-text')).toHaveCount(1)
-  await expect(page.locator('.agent-text')).toContainText('本轮未改变画布')
-  await expect(page.locator('.agent-text')).toContainText('尚未在画布上落实修改')
+  await expect(page.locator('.agent-text')).toContainText('重试请求已恢复')
   await expect(page.getByTestId('right-workbench')).not.toContainText('过期响应')
   expect(requests).toEqual([
     { prompt, repair: false },
     { prompt, repair: false },
-    { prompt, repair: true },
   ])
   const saved = await page.evaluate(
     (key) =>

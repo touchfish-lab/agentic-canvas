@@ -4,6 +4,7 @@
 // 内置工具 create_elements 含 dry-run 与 tempId 全链路(任务 2.1~2.4)。
 
 export * from './protocol'
+export * from './read-only'
 export * from './registry'
 export * from './temp-id'
 export * from './transaction'

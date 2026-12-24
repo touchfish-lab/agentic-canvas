@@ -28,7 +28,7 @@
     "eval": "tsx evals/cli.ts",
     "eval:perturb": "tsx evals/cli.ts --provider mock --perturb",
     "test:docs": "tsx scripts/check-docs.ts",
-    "test:receipts": "node openspec/changes/archive/2026-12-19-verify-canvas-edit-receipts/check-samples.mjs && node openspec/changes/archive/2026-12-19-verify-canvas-edit-receipts/check-browser.mjs",
+    "test:receipts": "node scripts/check-receipts.mjs",
     "verify": "npm run lint && npm run format:check && npm run typecheck && npm run test:docs && npm test && npm run eval:mock && npm run build && npm run build:server && npm run test:matrix && npm run test:receipts && playwright test"
   },
   "dependencies": {

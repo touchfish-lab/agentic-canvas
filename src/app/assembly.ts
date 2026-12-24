@@ -18,7 +18,7 @@ import { CanvasStoreError } from '../canvas/errors'
 import { resolveCanvasContextBudget, sequenceTarget } from '../agent/context/build'
 import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
-import { ProviderRuntime } from '../agent/runtime/providers/runtime'
+import { ProviderRuntime, parseCanvasWriteMode } from '../agent/runtime/providers/runtime'
 import { EditReceipt } from '../agent/quality/edit-receipt'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import { checkFollowupEdit } from '../agent/quality/followup-edit'
@@ -28,12 +28,14 @@ import type { AgentPanelDeps } from '../agent/panel'
 import {
   createMockRuntimeProvider,
   createSmartMockPlanner,
+  type CanvasWriteMode,
   type MockToolArgsStreamOptions,
 } from '../agent/runtime'
 import { createBuiltinToolRegistry } from '../tools/builtin'
 import { createMentionScope, type MentionScope } from '../tools/mention-scope'
 import type { HarnessPlugin } from '../agent/harness/types'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
+import { isReadOnlyToolName } from '../tools/read-only'
 import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
 import type { CanvasStore } from '../shared/store'
 import type { AgentRuntimeProvider, RuntimeConfig } from '../shared/agent-runtime'
@@ -60,6 +62,8 @@ export interface AppAssemblyOptions {
   readonly getPeerNames?: () => Readonly<Record<string, string>> | undefined
   /** 当前回合用户通过 @ 显式提及的画布元素 ID 列表 */
   readonly getMentionedIds?: () => readonly string[] | undefined
+  /** 画布写入权限模式：edit 允许读写，ask 物理裁剪写工具并阻断一切写入 */
+  readonly writeMode?: CanvasWriteMode
   /** Mock 演示模式下启用工具参数分段吐出以呈现流式生长虚影 */
   readonly streamToolArgs?: MockToolArgsStreamOptions
 }
@@ -78,6 +82,10 @@ export function createAppAssembly(
 ): {
   readonly panelDeps: AgentPanelDeps
 } {
+  const effectiveWriteMode: CanvasWriteMode = parseCanvasWriteMode(
+    options.writeMode ?? options.runtimeConfig?.options?.writeMode,
+  )
+  const readOnly = effectiveWriteMode === 'ask'
   type EditTurn = {
     flow?: ReturnType<typeof providerFlow>
     receipt?: EditReceipt
@@ -90,6 +98,19 @@ export function createAppAssembly(
   const mentionPlugin: HarnessPlugin = {
     name: 'canvas-edit-scope',
     beforeToolCall({ input, turnId, call }) {
+      if (readOnly && !isReadOnlyToolName(call.toolName)) {
+        return {
+          kind: 'block',
+          result: {
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'invalid_params',
+            message:
+              '当前为 Ask 只读模式，已禁止调用画布写入工具。如需修改画布，请先切换为「Agent 编辑」模式。',
+          },
+        }
+      }
       const turn = turns.get(turnId)
       if (!turn) return
       const message = turn.flow?.guard(call) ?? checkFollowupEdit(input, turn.before, call)
@@ -112,14 +133,14 @@ export function createAppAssembly(
         const ids = event.mentionedIds ?? [...(options.getMentionedIds?.() ?? [])]
         const scope = ids.length ? createMentionScope(event.input, ids) : undefined
         const flow =
-          runtimeProvider.id === 'mock'
+          runtimeProvider.id === 'mock' || readOnly
             ? undefined
             : providerFlow(store, event.input, ids.length ? ids : store.getSnapshot().selectedIds)
         // 本地规划和对话入口没有分步 Runtime，在同一提交点收集回执，避免相信工具自报的事务。
         const receipt =
           runtime instanceof ProviderRuntime
             ? undefined
-            : new EditReceipt(event.input, () => store.getDocument())
+            : new EditReceipt({ read: () => store.getDocument(), readOnly })
         turns.set(event.turnId, {
           flow,
           receipt,
@@ -166,11 +187,19 @@ export function createAppAssembly(
         getSnapshot: () => store.getSnapshot(),
         getMentionedIds: (episode) =>
           episodes.get(episode)?.mentionedIds ?? options.getMentionedIds?.(),
+        readOnly,
       }),
       ...(options.streamToolArgs === undefined ? {} : { streamToolArgs: options.streamToolArgs }),
     })
+  const effectiveRuntimeConfig: RuntimeConfig = {
+    ...(options.runtimeConfig ?? {}),
+    options: {
+      ...(options.runtimeConfig?.options ?? {}),
+      writeMode: effectiveWriteMode,
+    },
+  }
   const runtime = runtimeProvider.createRuntime({
-    config: options.runtimeConfig ?? {},
+    config: effectiveRuntimeConfig,
     registry,
   })
 
@@ -193,12 +222,14 @@ export function createAppAssembly(
     apply: (transaction) => {
       // 即使模型或审批中的工具在用户撤回之后返回，也不能落库。
       if (signal?.aborted) throw new ToolExecutionAbort('本轮已停止，未提交画布修改')
+      if (readOnly && transaction.origin === 'agent') {
+        throw new ToolExecutionAbort('当前为 Ask 只读模式，禁止修改画布')
+      }
       const allowed =
         runtime instanceof ProviderRuntime
           ? runtime.allowsCanvasWrite(transaction)
           : episodes.get(episode)?.receipt?.canApply(transaction)
-      if (allowed === false)
-        throw new ToolExecutionAbort('本次操作超出当前指令的写入范围，未提交画布修改')
+      if (allowed === false) throw new ToolExecutionAbort('当前轮次已禁止画布写入，未提交画布修改')
       const current = store.getDocument()
       const anchor = episodeDocuments.get(episode)
       if ((anchor ?? initial) !== current) {

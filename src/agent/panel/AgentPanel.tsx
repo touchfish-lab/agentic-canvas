@@ -20,7 +20,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import { useAgentHarness, type UseAgentHarnessResult } from './useAgentHarness'
 import { MAX_IMAGES, MAX_TOTAL_IMAGE_CHARS, imageFilesFromTransfer, readImageFile } from './images'
 import type { AgentImage } from '../../shared/agent-runtime'
-import type { ThinkingEffort } from '../runtime/providers/types'
+import type { CanvasWriteMode, ThinkingEffort } from '../runtime/providers/types'
 import { EpisodeExecutionGroup, ExecutionLog, LiveExecutionStatusRow } from './ExecutionLog'
 import {
   deriveActiveTurnId,
@@ -181,6 +181,9 @@ export interface AgentPanelProps {
   /** 思考强度档位与回调 */
   readonly thinkingEffort?: ThinkingEffort
   readonly onThinkingEffortChange?: (effort: ThinkingEffort) => void
+  /** 画布写入权限模式（Agent 编辑 / Ask 只读）与回调 */
+  readonly writeMode?: CanvasWriteMode
+  readonly onWriteModeChange?: (mode: CanvasWriteMode) => void
   /** 自定义模型覆盖名称与回调 */
   readonly modelControls?: WorkbenchModelProps
   readonly customModel?: string
@@ -526,6 +529,8 @@ function AgentPanelView({
   composerShortcutHint,
   thinkingEffort = 'none',
   onThinkingEffortChange,
+  writeMode = 'edit',
+  onWriteModeChange,
   modelControls,
   selectedCount = 0,
   canvasElements,
@@ -1266,6 +1271,9 @@ function AgentPanelView({
           model={modelControls}
           effort={thinkingEffort}
           onEffort={onThinkingEffortChange}
+          writeMode={writeMode}
+          onWriteMode={onWriteModeChange}
+          disabled={busy}
         />
 
         <div className="composer-shell">
