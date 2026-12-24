@@ -2,7 +2,7 @@
 
 > **课题名称**：Agentic Canvas —— 支持 AI Agent 协作的面向对象智能画布系统<br>
 > **仓库分工**　画布与协同 SummerOneTwo · Agent 与检索 mengh04 · 工具与规则 szzhangkkk　[分工记录](../history/TEAM_PLAN.md)<br>
-> **关联文档**：[UML 2.x 建模文档](UML-MODELING.md) · [团队贡献量模板](TEAM-CONTRIBUTION-TEMPLATE.csv) · [系统架构说明](../AGENT-ARCHITECTURE.md)
+> **关联文档**：[UML 2.x 建模文档](UML-MODELING.md) · [团队贡献量模板](TEAM-CONTRIBUTION-TEMPLATE.xlsx) · [系统架构说明](../AGENT-ARCHITECTURE.md)
 
 ---
 
@@ -76,6 +76,12 @@
 - **FR4 多人实时协同**：基于 `/ws/collab` 房间中继与 `(HLC, actorId)` 元素级 LWW 收敛，支持断网降级与协同归因透镜。
 - **FR5 持久化与缓存**：服务端 SQLite 持久化多画布、事务流与 Agent 事件，并在模型代理层支持基于 SQLite 的响应缓存与统计。
 - **NFR 质量与安全**　静态检查覆盖客户端、服务端和测试脚本。服务商密钥由服务端管理。离线评测与真实模型验收分别留证。
+
+### 4.3 验收场景与边界
+
+创作者在流程图中移动卡片后，可能遮住另一张卡片。系统需要指出相互遮挡的对象，保留其他人的排版，并在修复后重新检查。场景内的背景和文字允许叠放。第 11 章以这些差异验证 FR2 和 FR3。
+
+对 FR5，用户希望再次打开画布时恢复内容。会话副本可以与原件共享历史事务标识，删除副本时只应清理副本的历史。第 6 章给出复合键设计。
 
 ---
 
@@ -220,6 +226,21 @@ erDiagram
 3. **L3 真机 Chromium E2E 功能追踪矩阵**：通过 `npm run test:matrix` 校验 **70/70（100.0%）** 功能点追踪映射（覆盖 F1~F9）。
 4. **无头 AI 工作流评测**　`npm run eval:mock` 使用实际 Store、ToolRegistry 和 Harness 运行 35 道确定性用例。`npm run eval:perturb` 另测 105 道扰动题。具体结果见[交付复验记录](../VERIFICATION.md)。
 
+### 11.1 离线决策正确性验证
+
+规则引擎读取画布快照，输出问题类型和元素标识。用户选择修复重叠时，`resolveOverlaps` 根据标记范围和画板边界计算位移。成功路径以更新后的画布再次体检，失败路径检查拒绝原因。下表列出可重复的输入和判据。
+
+| 输入条件 | 决策与可观察结果 | 验证用例所在文件 |
+| --- | --- | --- |
+| 节点连通、无重叠和空白图形 | 问题列表为空，健康分为 100 | diagnostics.test.ts |
+| 具备场景标识的海报背景与卡片叠放 | 保留设计层次，问题列表为空 | diagnostics.test.ts |
+| 双向互连且连线逆序 | 报告层级异常，定位相关节点和边 | diagnostics.test.ts |
+| 两个自由元素重叠且有空位 | 只移动阅读顺序靠后的元素，复检得到零项问题 | quick-fix.test.ts |
+| 三个元素链式重叠 | 分离冲突元素，位移列表排除未标记对象 | quick-fix.test.ts |
+| 画板已满 | 整体拒绝修复，返回“空间不足” | quick-fix.test.ts |
+
+在仓库根目录执行 `npm test -- src/tools/__tests__/diagnostics.test.ts src/tools/__tests__/quick-fix.test.ts` 可复核上述断言。界面交互由 `c-insights-workbench.integration.test.tsx` 验证，从体检提示、高亮定位到交给 AI 修复和查看回执。
+
 ---
 
 ## 12 软件部署与发布
@@ -300,6 +321,8 @@ flowchart LR
 - 覆盖 6 大工作流类别（生成、定点编辑、杂乱自愈、大规模记忆、错误恢复、协同与防注入）共 **35 道用例**；
 - 这次基准和扰动评测分别通过 35/35 和 105/105。耗时会随机器和并发变化，在线模型的准确率与响应时间需要另测。
 - 启用 `ENABLE_LLM_CACHE=1` 后，重复模型请求可跳过上游网络往返，直接从本地 SQLite 读取并回放响应（单测验证重复调用上游 `fetch` 次数保持为 1 且命中计数递增）。
+
+2026 年 12 月 19 日在 Node.js 26.15.0 下复测，35 道固定任务全部通过，零误伤率为 100%，平均健康分为 96.7，耗时的第 95 百分位为 33 ms。该次运行使用 smart-mock-planner，计时范围为本地无头工作流。真实模型调用还受供应商、网络和上下文长度影响。
 
 ### 16.7 伦理与风险
 
