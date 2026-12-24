@@ -131,7 +131,8 @@ test('显式 Ask 只读模式物理裁剪写工具、持久化并在只读总结
   const trigger = page.getByTestId('canvas-write-mode-trigger').first()
   await trigger.click()
   await page.getByTestId('canvas-write-mode-ask').click()
-  await expect(trigger).toContainText('Ask 只读')
+  await expect(trigger).toContainText('只读')
+  await expect(trigger).toHaveAttribute('data-write-mode', 'ask')
 
   await sendPromptInRightAgent(page, '帮我根据当前画布改动生成一份周报汇报文案')
   const panel = page.getByTestId('right-workbench')
@@ -145,5 +146,9 @@ test('显式 Ask 只读模式物理裁剪写工具、持久化并在只读总结
 
   // 刷新后 Ask 只读权限偏好仍保持持久化
   await page.reload()
-  await expect(page.getByTestId('canvas-write-mode-trigger').first()).toContainText('Ask 只读')
+  await expect(page.getByTestId('canvas-write-mode-trigger').first()).toContainText('只读')
+  await expect(page.getByTestId('canvas-write-mode-trigger').first()).toHaveAttribute(
+    'data-write-mode',
+    'ask',
+  )
 })

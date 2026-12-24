@@ -31,7 +31,8 @@ describe('显式画布权限模式（Agent 编辑 / Ask 只读）偏好与选择
     )
 
     const trigger = screen.getByTestId('canvas-write-mode-trigger')
-    expect(trigger.textContent).toContain('Agent 编辑')
+    expect(trigger.textContent).toContain('编辑')
+    expect(trigger.getAttribute('data-write-mode')).toBe('edit')
     fireEvent.click(trigger)
     expect(screen.getByTestId('canvas-write-mode-menu')).toBeTruthy()
 
@@ -42,7 +43,8 @@ describe('显式画布权限模式（Agent 编辑 / Ask 只读）偏好与选择
       <WorkbenchControls effort="none" writeMode="ask" onWriteMode={onWriteMode} disabled={true} />,
     )
     const disabledTrigger = screen.getByTestId('canvas-write-mode-trigger') as HTMLButtonElement
-    expect(disabledTrigger.textContent).toContain('Ask 只读')
+    expect(disabledTrigger.textContent).toContain('只读')
+    expect(disabledTrigger.getAttribute('data-write-mode')).toBe('ask')
     expect(disabledTrigger.disabled).toBe(true)
     expect(screen.queryByTestId('canvas-write-mode-menu')).toBeNull()
   })

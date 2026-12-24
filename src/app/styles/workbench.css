@@ -750,14 +750,14 @@
   left: calc(var(--workbench-command-bar-area) / 2);
   bottom: 16px;
   transform: translateX(-50%);
-  width: clamp(280px, calc(var(--workbench-command-bar-area) - 76px), 540px);
+  width: clamp(280px, calc(var(--workbench-command-bar-area) - 76px), 600px);
   max-width: max(280px, calc(var(--workbench-command-bar-area) - 24px));
 }
 
 /* 给展开的小地图留出 166px + 外边距与间隔，避免将地图推到新生成的节点上。 */
 .workspace-body[data-drawer-covers-stage='false']:has(.canvas-minimap)
   .workbench-slot-command-bar:has(.is-docked) {
-  --dock-width: clamp(280px, calc(var(--workbench-command-bar-area) - 242px), 540px);
+  --dock-width: clamp(280px, calc(var(--workbench-command-bar-area) - 242px), 600px);
   width: var(--dock-width);
   left: clamp(
     calc(38px + var(--dock-width) / 2),
@@ -1101,6 +1101,10 @@
   align-items: center;
   gap: 2px;
   margin: 0;
+}
+
+.command-bar-actions .composer-model-trigger {
+  max-width: 156px;
 }
 
 .command-bar-actions .token-ring-wrap.is-compact {
@@ -4634,6 +4638,30 @@
 
 .composer-select-trigger.is-engaged {
   color: var(--ac-text, var(--shell-text, var(--text)));
+}
+
+.composer-write-mode-trigger.is-read-only {
+  background: color-mix(in srgb, #d97706 13%, transparent);
+  color: #b45309;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #d97706 32%, transparent);
+}
+
+.app-shell[data-theme='dark'] .composer-write-mode-trigger.is-read-only,
+[data-theme='dark'] .composer-write-mode-trigger.is-read-only {
+  background: color-mix(in srgb, #f59e0b 18%, transparent);
+  color: #fbbf24;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #f59e0b 38%, transparent);
+}
+
+.composer-mode-icon {
+  flex: 0 0 auto;
+  opacity: 0.9;
+}
+
+.composer-write-mode-option-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .composer-select-trigger:disabled {

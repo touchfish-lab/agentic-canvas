@@ -436,6 +436,56 @@ export function ModelConfigSelect({
   )
 }
 
+export function MiniEditIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+      className="composer-mode-icon"
+    >
+      <path
+        d="M9.6 2.2L11.8 4.4L5 11.2L2.2 11.8L2.8 9L9.6 2.2Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function MiniLockIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+      className="composer-mode-icon"
+    >
+      <rect
+        x="3"
+        y="6.2"
+        width="8"
+        height="5.6"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.35"
+      />
+      <path
+        d="M4.7 6.2V4.7C4.7 3.43 5.73 2.4 7 2.4C8.27 2.4 9.3 3.43 9.3 4.7V6.2"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
 export interface CanvasWriteModeSelectProps {
   readonly value: CanvasWriteMode
   readonly onChange: (mode: CanvasWriteMode) => void
@@ -459,7 +509,8 @@ export function CanvasWriteModeSelect({
 }: CanvasWriteModeSelectProps) {
   const current =
     CANVAS_WRITE_MODE_OPTIONS.find((item) => item.value === value) ?? CANVAS_WRITE_MODE_OPTIONS[0]!
-  const triggerLabel = current.value === 'ask' ? 'Ask 只读' : 'Agent 编辑'
+  const isAsk = current.value === 'ask'
+  const triggerLabel = isAsk ? '只读' : '编辑'
   const popoverClass = [
     'composer-select-popover',
     placement === 'down' ? 'placement-down' : '',
@@ -472,15 +523,17 @@ export function CanvasWriteModeSelect({
     <div className="composer-select-wrap">
       <button
         type="button"
-        className={`composer-select-trigger${open ? ' is-open' : ''}${current.value === 'ask' ? ' is-engaged' : ''}`}
+        className={`composer-select-trigger composer-write-mode-trigger${open ? ' is-open' : ''}${isAsk ? ' is-engaged is-read-only' : ''}`}
         data-testid="canvas-write-mode-trigger"
-        aria-label="选择画布权限模式"
+        data-write-mode={current.value}
+        aria-label={`选择画布权限模式：当前${current.label}`}
         aria-haspopup="listbox"
         aria-expanded={open}
         disabled={disabled}
         title={`画布权限：${current.label}（${current.description}）`}
         onClick={onToggle}
       >
+        {isAsk ? <MiniLockIcon /> : <MiniEditIcon />}
         <span>{triggerLabel}</span>
         <MiniChevronDown />
       </button>
@@ -508,7 +561,10 @@ export function CanvasWriteModeSelect({
                 }}
               >
                 <span className="composer-select-option-text">
-                  <strong>{item.label}</strong>
+                  <strong className="composer-write-mode-option-title">
+                    {item.value === 'ask' ? <MiniLockIcon /> : <MiniEditIcon />}
+                    <span>{item.label}</span>
+                  </strong>
                   <span>{item.description}</span>
                 </span>
                 {selected && (
