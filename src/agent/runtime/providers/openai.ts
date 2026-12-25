@@ -75,6 +75,49 @@ function isUnsupportedReasoningError(status: number, bodyText: string): boolean 
   )
 }
 
+type OpenAIUserContent =
+  | string
+  | Array<
+      | { readonly type: 'text'; readonly text: string }
+      | { readonly type: 'image_url'; readonly image_url: { readonly url: string } }
+    >
+
+function toOpenAIUserContent(
+  message: Extract<ProviderMessage, { readonly role: 'user' }>,
+  imageSupport: boolean,
+): OpenAIUserContent {
+  if (message.images === undefined || message.images.length === 0 || !imageSupport) {
+    return message.content
+  }
+  return [
+    ...(message.content === '' ? [] : [{ type: 'text' as const, text: message.content }]),
+    ...message.images.map((image) => ({
+      type: 'image_url' as const,
+      image_url: { url: `data:${image.mediaType};base64,${image.data}` },
+    })),
+  ]
+}
+
+function mergeOpenAIUserContent(
+  left: OpenAIUserContent,
+  right: OpenAIUserContent,
+): OpenAIUserContent {
+  if (typeof left === 'string' && typeof right === 'string') {
+    if (left === '') return right
+    if (right === '') return left
+    return `${left}\n\n${right}`
+  }
+  const leftParts =
+    typeof left === 'string' ? (left === '' ? [] : [{ type: 'text' as const, text: left }]) : left
+  const rightParts =
+    typeof right === 'string'
+      ? right === ''
+        ? []
+        : [{ type: 'text' as const, text: right }]
+      : right
+  return [...leftParts, ...rightParts]
+}
+
 function toOpenAIMessages(
   messages: readonly ProviderMessage[],
   system: string | undefined,
@@ -83,35 +126,36 @@ function toOpenAIMessages(
   reasoningByToolCallId: ReadonlyMap<string, string>,
 ) {
   const attachReasoning = isDeepSeekReasoningModel(model)
-  const converted = messages.map((message) => {
+  const converted: Array<Record<string, unknown>> = []
+  for (const message of messages) {
     if (message.role === 'user') {
-      if (message.images === undefined || message.images.length === 0 || !imageSupport) {
-        return { role: 'user', content: message.content }
+      const nextContent = toOpenAIUserContent(message, imageSupport)
+      const prev = converted.at(-1)
+      // 合并相邻 user 消息（重试续跑、压缩检查点、撤销观察、实时纠偏），避免严格交替协议报 400
+      if (prev?.role === 'user') {
+        prev.content = mergeOpenAIUserContent(prev.content as OpenAIUserContent, nextContent)
+      } else {
+        converted.push({ role: 'user', content: nextContent })
       }
-      return {
-        role: 'user',
-        content: [
-          ...(message.content === '' ? [] : [{ type: 'text', text: message.content }]),
-          ...message.images.map((image) => ({
-            type: 'image_url',
-            image_url: { url: `data:${image.mediaType};base64,${image.data}` },
-          })),
-        ],
-      }
+      continue
     }
     if (message.role === 'tool') {
-      return {
+      converted.push({
         role: 'tool',
         tool_call_id: message.toolCallId,
         content: message.content,
-      }
+      })
+      continue
     }
     const cachedReasoning = attachReasoning
-      ? message.toolCalls
+      ? ((message.reasoningContent !== undefined && message.reasoningContent !== ''
+          ? message.reasoningContent
+          : undefined) ??
+        message.toolCalls
           ?.map((call) => reasoningByToolCallId.get(call.callId))
-          .find((value) => value !== undefined && value !== '')
+          .find((value) => value !== undefined && value !== ''))
       : undefined
-    return {
+    converted.push({
       role: 'assistant',
       content: message.content === '' ? null : message.content,
       ...(cachedReasoning === undefined ? {} : { reasoning_content: cachedReasoning }),
@@ -127,8 +171,8 @@ function toOpenAIMessages(
               },
             })),
           }),
-    }
-  })
+    })
+  }
   return system === undefined || system === ''
     ? converted
     : [{ role: 'system', content: system }, ...converted]
@@ -351,6 +395,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       throw providerStreamInterrupted('OpenAI-compatible 流在完成前中断')
     }
 
+    const emittedCallIds: string[] = []
     for (const call of [...calls.values()].sort((a, b) => a.order - b.order)) {
       if (call.name === undefined) continue
       const callId = call.emittedCallId ?? call.id ?? `openai-call-${++fallbackCallSeq}`
@@ -364,6 +409,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         }
         call.pendingArgs = ''
       }
+      emittedCallIds.push(callId)
       if (accumulatedReasoning !== '') {
         this.reasoningByToolCallId.set(callId, accumulatedReasoning)
       }
@@ -374,6 +420,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           toolName: call.name,
           input: parseToolArguments(call.arguments, 'OpenAI-compatible'),
         },
+      }
+    }
+    if (accumulatedReasoning !== '' && emittedCallIds.length > 0) {
+      yield {
+        kind: 'thinking-meta',
+        toolCallIds: emittedCallIds,
+        reasoningContent: accumulatedReasoning,
       }
     }
     yield { kind: 'done' }

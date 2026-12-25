@@ -40,14 +40,37 @@ function invalid(call: ToolCall, message: string): ToolExecutionFailure {
 
 export const environmentImageHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-    void ctx
+    if (ctx.signal?.aborted) {
+      return {
+        ok: false,
+        toolName: environmentImageTool.name,
+        callId: call.callId,
+        code: 'execution_failed',
+        message: '本轮已停止，场馆图搜索已取消',
+      }
+    }
     const query = typeof call.input.query === 'string' ? call.input.query.trim() : ''
     if (query === '') return invalid(call, 'query 必须是非空字符串')
-    const response = await fetch('/api/environment-image', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ query }),
-    })
+    let response: Response
+    try {
+      response = await fetch('/api/environment-image', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query }),
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      })
+    } catch (error) {
+      if (ctx.signal?.aborted) {
+        return {
+          ok: false,
+          toolName: environmentImageTool.name,
+          callId: call.callId,
+          code: 'execution_failed',
+          message: '本轮已停止，场馆图搜索已取消',
+        }
+      }
+      throw error
+    }
     const payload = (await response.json().catch(() => ({}))) as {
       image?: {
         url: string

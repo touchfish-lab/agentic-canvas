@@ -1,7 +1,8 @@
 /** per-canvas agent session: append-only typed event log。 */
 
 import type { HarnessStopReason } from '../harness/types'
-import type { AgentImage } from '../../shared/agent-runtime'
+import type { CanvasWriteMode } from '../runtime/providers/types'
+import type { AgentHistoryThinkingBlock, AgentImage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 
 interface BaseEvent {
@@ -16,10 +17,22 @@ export type AgentSessionEvent =
       readonly text: string
       readonly mentionedIds?: readonly string[]
       readonly images?: readonly AgentImage[]
+      /** 本轮指令发起时的画布写入权限模式，供刷新与重试恢复 */
+      readonly writeMode?: CanvasWriteMode
       /** 标记为运行中实时 Steering 纠偏消息，避免被当作整轮重试的原始输入 */
       readonly isSteer?: true
     })
-  | (BaseEvent & { readonly kind: 'thinking'; readonly text: string; readonly durationMs?: number })
+  | (BaseEvent & {
+      readonly kind: 'thinking'
+      readonly text: string
+      readonly durationMs?: number
+      /** 关联的工具调用 ID，用于跨会话恢复推理上下文 */
+      readonly toolCallIds?: readonly string[]
+      /** Anthropic extended thinking 签名 */
+      readonly signature?: string
+      /** Anthropic extended thinking 完整思考块（含 redacted_thinking） */
+      readonly thinkingBlocks?: readonly AgentHistoryThinkingBlock[]
+    })
   | (BaseEvent & { readonly kind: 'assistant'; readonly text: string })
   | (BaseEvent & {
       readonly kind: 'tool-call'
@@ -99,6 +112,7 @@ export type AgentSessionEventInput =
       readonly text: string
       readonly mentionedIds?: readonly string[]
       readonly images?: readonly AgentImage[]
+      readonly writeMode?: CanvasWriteMode
       readonly isSteer?: true
     }
   | {
@@ -106,6 +120,9 @@ export type AgentSessionEventInput =
       readonly turnId: string
       readonly text: string
       readonly durationMs?: number
+      readonly toolCallIds?: readonly string[]
+      readonly signature?: string
+      readonly thinkingBlocks?: readonly AgentHistoryThinkingBlock[]
     }
   | { readonly kind: 'assistant'; readonly turnId: string; readonly text: string }
   | {

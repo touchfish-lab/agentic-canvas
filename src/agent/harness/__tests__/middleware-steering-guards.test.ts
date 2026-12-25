@@ -680,13 +680,24 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
     )
   })
 
-  it('beforeToolCall 锁死 callId，且同 step 并行工具中途触发 loop_detected 时补齐剩余 tool_result 配对', async () => {
+  it('beforeToolCall 锁定 callId，同 step 并行报错只计一次，连续下一步同类报错触发 loop_detected 并补齐剩余配对', async () => {
+    let step = 0
     const adapter: ProviderAdapter = {
       id: 'openai-compatible',
       async *stream() {
-        yield { kind: 'tool-call' as const, call: makeCall('par-1', 'update_elements', {}) }
-        yield { kind: 'tool-call' as const, call: makeCall('par-2', 'update_elements', {}) }
-        yield { kind: 'tool-call' as const, call: makeCall('par-3', 'update_elements', {}) }
+        step += 1
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall(`s${step}-par-1`, 'update_elements', {}),
+        }
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall(`s${step}-par-2`, 'update_elements', {}),
+        }
+        yield {
+          kind: 'tool-call' as const,
+          call: makeCall(`s${step}-par-3`, 'update_elements', {}),
+        }
         yield { kind: 'done' as const }
       },
     }
@@ -710,12 +721,144 @@ describe('PR-C AgentHarness 中间件、熔断护栏与实时 Steering', () => {
 
     const events = await collect(harness.send('并行更新三个缺失节点'))
 
-    // par-1 与 par-2 执行并触发熔断；par-3 跳过执行但产出配对 tool-finished 并 resume
-    expect(executeTool).toHaveBeenCalledTimes(2)
-    expect(executeTool.mock.calls[0]![0].callId).toBe('par-1')
+    // 第 1 步 3 个并行调用全部执行但只计 1 步；第 2 步第 1 个调用即达阈值 2 触发熔断，同批剩余 2 个跳过执行并补齐配对
+    expect(executeTool).toHaveBeenCalledTimes(4)
+    expect(executeTool.mock.calls[0]![0].callId).toBe('s1-par-1')
     const finished = events.filter((e) => e.kind === 'tool-finished')
-    expect(finished.map((e) => e.call.callId)).toEqual(['par-1', 'par-2', 'par-3'])
+    expect(finished.map((e) => e.call.callId)).toEqual([
+      's1-par-1',
+      's1-par-2',
+      's1-par-3',
+      's2-par-1',
+      's2-par-2',
+      's2-par-3',
+    ])
     expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'loop_detected' })
+  })
+
+  it('同一步并行 3 次相同工具错误不触发即时熔断，模型收到错误后可在下一步自纠完成', async () => {
+    let step = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        step += 1
+        if (step === 1) {
+          yield { kind: 'tool-call' as const, call: makeCall('p1', 'update_elements', { id: 'a' }) }
+          yield { kind: 'tool-call' as const, call: makeCall('p2', 'update_elements', { id: 'b' }) }
+          yield { kind: 'tool-call' as const, call: makeCall('p3', 'update_elements', { id: 'c' }) }
+          yield { kind: 'done' as const }
+          return
+        }
+        if (step === 2) {
+          yield {
+            kind: 'tool-call' as const,
+            call: makeCall('fix-1', 'update_elements', { id: 'ok' }),
+          }
+          yield { kind: 'done' as const }
+          return
+        }
+        yield { kind: 'text-delta' as const, text: '已按报错修正并完成更新。' }
+        yield { kind: 'done' as const }
+      },
+    }
+
+    const executeTool = vi.fn(async (toolCall: ToolCall) =>
+      toolCall.callId === 'fix-1'
+        ? makeOk(toolCall, '已更新')
+        : makeFail(toolCall, '本次操作超出当前指令的写入范围，未提交画布修改'),
+    )
+    const runtime = new ProviderRuntime(adapter, 'test-model', EMPTY_REGISTRY)
+    const harness = new AgentHarness({
+      runtime,
+      executeTool,
+      maxConsecutiveToolErrors: 3,
+    })
+
+    const events = await collect(harness.send('更新目标节点'))
+
+    expect(executeTool).toHaveBeenCalledTimes(4)
+    expect(events.some((e) => e.kind === 'guard-triggered')).toBe(false)
+    expect(events.at(-1)).toMatchObject({ kind: 'turn-finished', stopReason: 'completed' })
+  })
+
+  it('onTurnEnd 在正常完成、异常失败、取消及消费端提前 break 时均保证准确触发一次', async () => {
+    const reasons: Array<{ turnId: string; reason: string }> = []
+    const plugin: HarnessPlugin = {
+      name: 'cleanup-observer',
+      onTurnEnd(turnId, reason) {
+        reasons.push({ turnId, reason })
+      },
+    }
+
+    // 1. 正常完成
+    const okRuntime = new ProviderRuntime(
+      {
+        id: 'openai-compatible',
+        async *stream() {
+          yield { kind: 'text-delta' as const, text: '完成' }
+          yield { kind: 'done' as const }
+        },
+      },
+      'test-model',
+      EMPTY_REGISTRY,
+    )
+    const okHarness = new AgentHarness({
+      runtime: okRuntime,
+      executeTool: async (c) => makeOk(c, 'ok'),
+      plugins: [plugin],
+    })
+    await collect(okHarness.send('第一轮'))
+    expect(reasons).toHaveLength(1)
+    expect(reasons[0]!.reason).toBe('completed')
+
+    // 2. 消费端提前 break
+    const earlyRuntime = new ProviderRuntime(
+      {
+        id: 'openai-compatible',
+        async *stream() {
+          yield { kind: 'text-delta' as const, text: '分片一' }
+          yield { kind: 'text-delta' as const, text: '分片二' }
+          yield { kind: 'done' as const }
+        },
+      },
+      'test-model',
+      EMPTY_REGISTRY,
+    )
+    const earlyHarness = new AgentHarness({
+      runtime: earlyRuntime,
+      executeTool: async (c) => makeOk(c, 'ok'),
+      plugins: [plugin],
+    })
+    for await (const event of earlyHarness.send('提前中断')) {
+      if (event.kind === 'text-delta') break
+    }
+    expect(reasons).toHaveLength(2)
+    expect(reasons[1]!.reason).toBe('aborted')
+    expect(earlyHarness.state().busy).toBe(false)
+
+    // 3. 异常失败
+    const failHarness = new AgentHarness({
+      runtime: {
+        tools: () => [],
+        resume: () => {},
+        converse() {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                next: async () => {
+                  throw new Error('底层崩溃')
+                },
+              }
+            },
+          }
+        },
+      },
+      executeTool: async (c) => makeOk(c, 'ok'),
+      plugins: [plugin],
+    })
+    await collect(failHarness.send('失败轮'))
+    expect(reasons).toHaveLength(3)
+    expect(reasons[2]!.reason).toBe('failed')
   })
 
   it('middleware 瀑布流与删除辅助函数边界：undefined 透传、continue 无覆盖、非数组与非删除工具', async () => {

@@ -25,10 +25,12 @@ export {
 export type {
   AfterToolCallContext,
   AgentHarnessDeps,
+  AgentHarnessPlugin,
   BeforeToolCallContext,
   BeforeToolCallDecision,
   HarnessEvent,
   HarnessPlugin,
   HarnessState,
   HarnessStopReason,
+  HarnessTurnEndReason,
 } from './types'

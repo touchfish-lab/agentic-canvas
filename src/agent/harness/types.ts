@@ -3,6 +3,7 @@
 import type {
   AgentError,
   AgentHistoryMessage,
+  AgentHistoryThinkingBlock,
   AgentImage,
   AgentRuntime,
 } from '../../shared/agent-runtime'
@@ -10,6 +11,7 @@ import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { ContextSnapshot } from '../context/types'
 import type { EditReceipt } from '../quality/edit-receipt'
 import type { ToolGuardResult } from '../quality/scene-routing'
+import type { CanvasWriteMode } from '../runtime/providers/types'
 import type { StepPlanner } from '../runtime/step-planner'
 
 /** Turn 结束原因（参考 DeepSeek Harness 明确区分正常结束、时长/步数上限停止与死循环熔断）。 */
@@ -58,10 +60,19 @@ export type HarnessEvent =
       readonly retry?: boolean
       readonly mentionedIds?: readonly string[]
       readonly images?: readonly AgentImage[]
+      readonly writeMode?: CanvasWriteMode
     }
   | { readonly kind: 'episode-started'; readonly turnId: string; readonly episode: string }
-  | { readonly kind: 'thinking-delta'; readonly turnId: string; readonly text: string }
+  | { readonly kind: 'thinking-delta'; readonly text: string; readonly turnId: string }
   | { readonly kind: 'thinking-done'; readonly turnId: string }
+  | {
+      readonly kind: 'thinking-meta'
+      readonly turnId: string
+      readonly toolCallIds: readonly string[]
+      readonly reasoningContent?: string
+      readonly signature?: string
+      readonly thinkingBlocks?: readonly AgentHistoryThinkingBlock[]
+    }
   | { readonly kind: 'text-delta'; readonly turnId: string; readonly text: string }
   | { readonly kind: 'text-done'; readonly turnId: string }
   | {
@@ -150,12 +161,18 @@ export type HarnessEvent =
       readonly compactedMessages: number
       readonly tokensBefore: number
       readonly tokensAfter: number
+      /** false 表示仅本次请求临时溢出降级，不持久遮蔽会话历史 */
+      readonly durable?: boolean
     }
+
+export type HarnessTurnEndReason = 'completed' | 'aborted' | 'failed'
 
 export interface HarnessPlugin {
   readonly name: string
   /** 只观察 harness 事件;不得改变事件顺序或吞掉异常。 */
   onEvent?(event: HarnessEvent): void
+  /** 轮次结束清理钩子：即使消费端提前 break 也会在 finally 中保证调用一次。 */
+  onTurnEnd?(turnId: string, reason: HarnessTurnEndReason): void
   /** 工具执行前拦截钩子：可改写 call 或返回 block 短路执行。 */
   beforeToolCall?(
     ctx: BeforeToolCallContext,
@@ -165,6 +182,8 @@ export interface HarnessPlugin {
     ctx: AfterToolCallContext,
   ): Promise<ToolExecutionResult | void> | ToolExecutionResult | void
 }
+
+export type AgentHarnessPlugin = HarnessPlugin
 
 export interface AgentHarnessDeps {
   readonly runtime: AgentRuntime
@@ -188,7 +207,10 @@ export interface AgentHarnessDeps {
     readonly text: string
     readonly images?: readonly AgentImage[]
     readonly mentionedIds?: readonly string[]
+    readonly writeMode?: CanvasWriteMode
   }
+  /** 当前画布写入权限模式，随 turn-started 透传供会话持久化。 */
+  readonly writeMode?: CanvasWriteMode
   /** 本轮开始前的 session 历史;真实 provider 用于多轮上下文。 */
   readonly history?: () => readonly AgentHistoryMessage[]
   /** 本轮画布上下文;真实 provider 作为 system 注入。 */

@@ -262,6 +262,12 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
         kind: 'tool-call',
         call: { callId: 'call_t1', toolName: 'search_elements', input: { query: '网关' } },
       },
+      {
+        kind: 'thinking-meta',
+        toolCallIds: ['call_t1'],
+        signature: 'sig_abc123',
+        thinkingBlocks: [{ type: 'thinking', thinking: '先查元素位置', signature: 'sig_abc123' }],
+      },
       { kind: 'done' },
     ])
 
@@ -345,6 +351,81 @@ describe('thinkingEffort 参数透传与 thinking-delta 解析', () => {
     const secondMessages = sentBodies[1]?.messages as Array<Record<string, unknown>>
     const assistantMsg = secondMessages.find((item) => item.role === 'assistant')
     expect(assistantMsg?.reasoning_content).toBe('梳理模块依赖')
+  })
+
+  it('适配器实例重建后通过历史 reasoningContent 与 thinkingBlocks 恢复 DeepSeek 与 Anthropic 思考块', async () => {
+    const deepseekBodies: Array<Record<string, unknown>> = []
+    const freshOpenAI = new OpenAICompatibleAdapter({
+      fetchImpl: async (_url, init) => {
+        deepseekBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return sseResponse([
+          'data: {"choices":[{"delta":{"content":"继续完成"},"finish_reason":"stop"}]}\n\n',
+          'data: [DONE]\n\n',
+        ])
+      },
+    })
+    await collectEvents(
+      freshOpenAI.stream({
+        model: 'deepseek-reasoner',
+        thinkingEffort: 'high',
+        tools: [],
+        messages: [
+          { role: 'user', content: '规划架构图' },
+          {
+            role: 'assistant',
+            content: '',
+            reasoningContent: '持久化的推理思路',
+            toolCalls: [
+              { callId: 'persisted_ds_1', toolName: 'search_elements', input: { query: '节点' } },
+            ],
+          },
+          { role: 'tool', toolCallId: 'persisted_ds_1', content: '[]' },
+        ],
+      }),
+    )
+    const dsMessages = deepseekBodies[0]?.messages as Array<Record<string, unknown>>
+    expect(dsMessages.find((m) => m.role === 'assistant')?.reasoning_content).toBe(
+      '持久化的推理思路',
+    )
+
+    const anthropicBodies: Array<Record<string, unknown>> = []
+    const freshAnthropic = new AnthropicAdapter({
+      fetchImpl: async (_url, init) => {
+        anthropicBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return sseResponse([
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"继续"}}\n\n',
+          'data: {"type":"message_stop"}\n\n',
+        ])
+      },
+    })
+    await collectEvents(
+      freshAnthropic.stream({
+        model: 'claude-3-7-sonnet-20250219',
+        thinkingEffort: 'low',
+        tools: [],
+        messages: [
+          { role: 'user', content: '规划架构图' },
+          {
+            role: 'assistant',
+            content: '',
+            thinkingBlocks: [
+              { type: 'thinking', thinking: '持久化思考', signature: 'sig_persisted' },
+              { type: 'redacted_thinking', data: 'enc_blob' },
+            ],
+            toolCalls: [
+              { callId: 'persisted_cl_1', toolName: 'search_elements', input: { query: '网关' } },
+            ],
+          },
+          { role: 'tool', toolCallId: 'persisted_cl_1', content: '[]' },
+        ],
+      }),
+    )
+    const clMessages = anthropicBodies[0]?.messages as Array<{ role: string; content: unknown[] }>
+    const clAssistant = clMessages.find((m) => m.role === 'assistant')
+    expect(clAssistant?.content.slice(0, 2)).toEqual([
+      { type: 'thinking', thinking: '持久化思考', signature: 'sig_persisted' },
+      { type: 'redacted_thinking', data: 'enc_blob' },
+    ])
   })
 
   it('DeepSeek V4.1 (deepseek-flash) 开启思考注入 thinking 与 reasoning_effort，关闭时省略，多步工具调用回传 reasoning_content', async () => {

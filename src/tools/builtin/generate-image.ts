@@ -56,23 +56,46 @@ function invalid(call: ToolCall, message: string): ToolExecutionFailure {
 
 export const generateImageHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-    void ctx
+    if (ctx.signal?.aborted) {
+      return {
+        ok: false,
+        toolName: generateImageTool.name,
+        callId: call.callId,
+        code: 'execution_failed',
+        message: '本轮已停止，图片生成已取消',
+      }
+    }
     const prompt = typeof call.input.prompt === 'string' ? call.input.prompt.trim() : ''
     if (prompt === '') return invalid(call, 'prompt 必须是非空字符串')
     const width = typeof call.input.width === 'number' ? call.input.width : 1024
     const height = typeof call.input.height === 'number' ? call.input.height : 1024
-    const response = await fetch('/api/image-gen', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        prompt,
-        width,
-        height,
-        ...(typeof call.input.negativePrompt === 'string' && call.input.negativePrompt !== ''
-          ? { negativePrompt: call.input.negativePrompt }
-          : {}),
-      }),
-    })
+    let response: Response
+    try {
+      response = await fetch('/api/image-gen', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          prompt,
+          width,
+          height,
+          ...(typeof call.input.negativePrompt === 'string' && call.input.negativePrompt !== ''
+            ? { negativePrompt: call.input.negativePrompt }
+            : {}),
+        }),
+        ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      })
+    } catch (error) {
+      if (ctx.signal?.aborted) {
+        return {
+          ok: false,
+          toolName: generateImageTool.name,
+          callId: call.callId,
+          code: 'execution_failed',
+          message: '本轮已停止，图片生成已取消',
+        }
+      }
+      throw error
+    }
     const payload = (await response.json().catch(() => ({}))) as Partial<GeneratedImageResponse> & {
       error?: string
     }

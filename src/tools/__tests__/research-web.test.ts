@@ -170,4 +170,37 @@ describe('research_web', () => {
       expect(answer).toContain(`answer:${queries[index]}`)
     }
   })
+
+  it('透传 ctx.signal 至底层检索并在信号已中止时立即停止', async () => {
+    const controller = new AbortController()
+    let seenSignal: AbortSignal | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        seenSignal = init?.signal ?? undefined
+        return new Response(
+          JSON.stringify({ answer: 'ok', sources: [], images: [], truncated: false }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          },
+        )
+      }),
+    )
+    const registry = createBuiltinToolRegistry()
+    const ok = await registry.execute(
+      { callId: 'r-sig-1', toolName: 'research_web', input: { topic: 'signal-topic' } },
+      { ...ctx, signal: controller.signal },
+    )
+    expect(ok.ok).toBe(true)
+    expect(seenSignal).toBe(controller.signal)
+
+    controller.abort()
+    const aborted = await registry.execute(
+      { callId: 'r-sig-2', toolName: 'research_web', input: { topic: 'signal-topic-2' } },
+      { ...ctx, signal: controller.signal },
+    )
+    expect(aborted.ok).toBe(false)
+    if (!aborted.ok) expect(aborted.code).toBe('execution_failed')
+  })
 })

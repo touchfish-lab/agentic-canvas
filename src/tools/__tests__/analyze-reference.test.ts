@@ -182,4 +182,21 @@ describe('analyze_reference 工具', () => {
       message: 'raw-failure-token',
     })
   })
+
+  it('ctx.signal 中止时立刻结束分析，不阻塞等待悬挂的视觉链', async () => {
+    const controller = new AbortController()
+    mockRunVisionChain.mockImplementationOnce(() => new Promise<VisionChainResult>(() => {}))
+    const pending = analyzeReferenceHandler.execute(
+      {
+        callId: 'c-abort',
+        toolName: analyzeReferenceTool.name,
+        input: { imageUrl: 'https://example.com/slow.png' },
+      },
+      { ...ctx, signal: controller.signal },
+    )
+    controller.abort()
+    const res = await pending
+    expect(res.ok).toBe(false)
+    if (!res.ok) expect(res.code).toBe('execution_failed')
+  })
 })

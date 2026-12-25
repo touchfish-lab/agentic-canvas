@@ -16,6 +16,7 @@ import { turnConvergence } from './middleware'
 import type { AgentError, AgentHistoryMessage, AgentImage } from '../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
 import type { ContextSnapshot } from '../context/types'
+import type { CanvasWriteMode } from '../runtime/providers/types'
 import { planStep, type StepPlanner } from '../runtime/step-planner'
 import type { SteppableRuntime } from '../runtime/step-runtime'
 import {
@@ -26,24 +27,52 @@ import {
   runBeforeToolCallWaterfall,
   toolErrorSignature,
 } from './middleware'
-import type { AgentHarnessDeps, HarnessEvent, HarnessPlugin, HarnessState } from './types'
+import type {
+  AgentHarnessDeps,
+  HarnessEvent,
+  HarnessPlugin,
+  HarnessState,
+  HarnessTurnEndReason,
+} from './types'
 
 async function* emptyEvents(): AsyncIterable<HarnessEvent> {
   // 空输入不产生任何事件
 }
 
-// 每轮独立计数。两个执行入口共用同一判定，成功、错误变化均结束之前的连续序列。
+class NonRetryableTurnError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NonRetryableTurnError'
+  }
+}
+
+// 每轮独立计数。同一步并行多个工具调用命中相同错误最多在本步计 1 次，把错误交回模型自纠；
+// 只有连续多个独立步骤仍重复相同错误才触发熔断。成功或错误变化均清空连续序列。
 function createLoopGuard(limit: number) {
   let previous: string | null = null
   let count = 0
+  let lastCountedStep: number | null = null
   return (
     call: ToolCall,
     result: ToolExecutionResult,
     decision: ReturnType<ReturnType<typeof turnConvergence>>,
+    step?: number,
   ): string | null => {
     const signature = toolErrorSignature(call, result)
-    count = signature === null ? 0 : signature === previous ? count + 1 : 1
-    previous = signature
+    if (signature === null) {
+      count = 0
+      previous = null
+      lastCountedStep = null
+    } else if (signature === previous) {
+      if (step === undefined || step !== lastCountedStep) {
+        count += 1
+        lastCountedStep = step ?? null
+      }
+    } else {
+      count = 1
+      previous = signature
+      lastCountedStep = step ?? null
+    }
     if (decision.stop) return decision.reason
     if (count < limit || result.ok) return null
     return `连续 ${count} 次触发相同工具错误（${call.toolName}: ${result.message}），已自动熔断并停止本轮执行`
@@ -108,6 +137,8 @@ interface ActiveTurn {
   timedOut: boolean
   answered?: boolean
   receiptTaken?: boolean
+  endReason?: HarnessTurnEndReason
+  turnEndedNotified?: boolean
 }
 
 export class AgentHarness {
@@ -124,6 +155,7 @@ export class AgentHarness {
   private readonly plugins: readonly HarnessPlugin[]
   private readonly history?: () => readonly AgentHistoryMessage[]
   private readonly context: AgentHarnessDeps['context']
+  private readonly defaultWriteMode: CanvasWriteMode | undefined
   private readonly stepPlanner: StepPlanner
   private readonly maxInvalidParameterErrors: number | undefined
   private readonly maxSteps: number | null
@@ -149,6 +181,7 @@ export class AgentHarness {
     this.plugins = deps.plugins ?? []
     this.history = deps.history
     this.context = deps.context
+    this.defaultWriteMode = deps.writeMode
     this.lastInput = deps.initialLastInput ?? null
     this.stepPlanner = deps.stepPlanner ?? planStep
     this.maxSteps =
@@ -372,10 +405,14 @@ export class AgentHarness {
       guard !== null ? 'loop_detected' : confirmed ? 'turn_ended' : 'error',
     )
     if (dropped !== null) yield dropped
+    const stopReason = guard !== null ? 'loop_detected' : confirmed ? 'completed' : 'error'
+    if (this.activeTurn?.id === turnId) {
+      this.activeTurn.endReason = stopReason === 'completed' ? 'completed' : 'failed'
+    }
     yield this.emit({
       kind: 'turn-finished',
       turnId,
-      stopReason: guard !== null ? 'loop_detected' : confirmed ? 'completed' : 'error',
+      stopReason,
     })
   }
 
@@ -418,6 +455,16 @@ export class AgentHarness {
   private *endStep(
     event: Extract<HarnessEvent, { kind: 'turn-aborted' | 'turn-finished' | 'turn-failed' }>,
   ): Iterable<HarnessEvent> {
+    if (this.activeTurn?.id === event.turnId) {
+      this.activeTurn.endReason =
+        event.kind === 'turn-aborted'
+          ? 'aborted'
+          : event.kind === 'turn-failed'
+            ? 'failed'
+            : event.stopReason === undefined || event.stopReason === 'completed'
+              ? 'completed'
+              : 'failed'
+    }
     // 本地规划器正常收尾时已有专用回复。无正文或提前终止时才补发本轮尚未展示的结果。
     if (
       event.kind !== 'turn-finished' ||
@@ -426,6 +473,37 @@ export class AgentHarness {
     )
       yield* this.settleReceipt(event.turnId)
     yield this.emit(event)
+  }
+
+  private notifyTurnEnd(turn: ActiveTurn): void {
+    if (turn.turnEndedNotified) return
+    turn.turnEndedNotified = true
+    const reason: HarnessTurnEndReason = turn.endReason ?? (turn.timedOut ? 'failed' : 'aborted')
+    for (const plugin of this.plugins) {
+      try {
+        plugin.onTurnEnd?.(turn.id, reason)
+      } catch {
+        // 插件清理异常不得打断主流程
+      }
+    }
+  }
+
+  private releaseRuntimeSignal(turn: ActiveTurn): void {
+    // 优先按 identity 清理,避免抹掉后一轮刚注入的信号
+    if (turn.runtime.clearAbortSignal !== undefined) {
+      turn.runtime.clearAbortSignal(turn.controller.signal)
+    } else if (this.activeTurn === null) {
+      turn.runtime.setAbortSignal?.(undefined)
+    }
+  }
+
+  /** 按身份清理底层 Runtime 上绑定的取消信号。 */
+  clearAbortSignal(signal: AbortSignal | undefined): void {
+    if (signal === undefined) return
+    this.runtime.clearAbortSignal?.(signal)
+    if (this.baseRuntime !== this.runtime) {
+      this.baseRuntime.clearAbortSignal?.(signal)
+    }
   }
 
   private emit(event: HarnessEvent): HarnessEvent {
@@ -489,6 +567,7 @@ export class AgentHarness {
     return this.send(this.lastInput.text, {
       retry: true,
       ...(this.lastInput.images === undefined ? {} : { images: this.lastInput.images }),
+      ...(this.lastInput.writeMode === undefined ? {} : { writeMode: this.lastInput.writeMode }),
     })
   }
 
@@ -500,7 +579,11 @@ export class AgentHarness {
    */
   send(
     raw: string,
-    options: { readonly retry?: boolean; readonly images?: readonly AgentImage[] } = {},
+    options: {
+      readonly retry?: boolean
+      readonly images?: readonly AgentImage[]
+      readonly writeMode?: CanvasWriteMode
+    } = {},
   ): AsyncIterable<HarnessEvent> {
     const images = options.images ?? []
     const input = normalizeUserInput(raw)
@@ -531,7 +614,8 @@ export class AgentHarness {
     this.steerQueue = []
     this.activeTurn = turn
     runtime.setAbortSignal?.(controller.signal)
-    return this.runTurn(turn, input, images, options.retry === true)
+    const writeMode = options.writeMode ?? this.defaultWriteMode
+    return this.runTurn(turn, input, images, options.retry === true, writeMode)
   }
 
   private async *runTurn(
@@ -539,6 +623,7 @@ export class AgentHarness {
     input: string,
     images: readonly AgentImage[],
     isRetry: boolean,
+    writeMode?: CanvasWriteMode,
   ): AsyncIterable<HarnessEvent> {
     const { id: turnId, controller } = turn
     // 必须在 turn-started 之前取历史:SessionRecorder 会在 turn-started 时写入当前 user
@@ -549,25 +634,31 @@ export class AgentHarness {
       // 重试沿用原始引用，画布内容仍按最新状态读取。旧会话缺少引用时禁止扩大范围。
       const originalIds = this.lastInput?.mentionedIds
       if (isRetry && originalIds === undefined && editScope(input) !== 'unrestricted') {
-        throw new Error('原指令缺少引用记录，请重新 @ 目标后发送。')
+        throw new NonRetryableTurnError('原指令缺少引用记录，请重新 @ 目标后发送。')
       }
       turnContext = this.context?.(isRetry ? (originalIds ?? []) : undefined)
     } catch (error) {
-      turn.runtime.setAbortSignal?.(undefined)
-      this.activeTurn = null
-      // 当前输入尚未入会话，用户可直接从保留的草稿重发，不能把它当作既有消息重试。
-      if (!isRetry) this.lastInput = null
+      if (this.activeTurn?.id === turnId) this.activeTurn = null
+      this.releaseRuntimeSignal(turn)
+      turn.endReason = 'failed'
+      const retryable = isRetry && !(error instanceof NonRetryableTurnError)
       yield this.emit({
         kind: 'turn-failed',
         turnId,
-        retryable: isRetry,
+        retryable,
         message: error instanceof Error ? error.message : String(error),
       })
+      this.notifyTurnEnd(turn)
       return
     }
 
     const mentionedIds = turnContext?.mentionedIds
-    this.lastInput = { text: input, mentionedIds, ...(images.length === 0 ? {} : { images }) }
+    this.lastInput = {
+      text: input,
+      mentionedIds,
+      ...(images.length === 0 ? {} : { images }),
+      ...(writeMode === undefined ? {} : { writeMode }),
+    }
     yield this.emit({
       kind: 'turn-started',
       turnId,
@@ -575,6 +666,7 @@ export class AgentHarness {
       ...(mentionedIds === undefined ? {} : { mentionedIds }),
       ...(isRetry ? { retry: true } : {}),
       ...(images.length === 0 ? {} : { images }),
+      ...(writeMode === undefined ? {} : { writeMode }),
     })
     if (turnContext !== undefined) {
       yield this.emit({ kind: 'context-snapshot', turnId, context: turnContext })
@@ -594,7 +686,7 @@ export class AgentHarness {
       // 选区顺序明确时复用相同工具执行、事务和回执路径，不交给模型重新造框。
       const { runtime } = turn
       if (isSteppableRuntime(runtime)) {
-        yield* this.runStepTurn(runtime, turn, input, images, priorHistory, turnContext)
+        yield* this.runStepTurn(runtime, turn, input, images, priorHistory, turnContext, isRetry)
         return
       }
       this.currentStep = 1
@@ -610,6 +702,7 @@ export class AgentHarness {
         ...(priorHistory === undefined ? {} : { history: priorHistory }),
         ...(turnContext === undefined ? {} : { context: turnContext.text }),
         ...(turnContext === undefined ? {} : { contextHash: turnContext.hash }),
+        ...(isRetry ? { isRetry: true } : {}),
       })) {
         if (controller.signal.aborted || this.hasTurnTimedOut(turn)) {
           if (this.hasTurnTimedOut(turn)) {
@@ -742,7 +835,7 @@ export class AgentHarness {
               return
             }
 
-            const reasonMsg = loopGuard(effectiveCall, result, decision)
+            const reasonMsg = loopGuard(effectiveCall, result, decision, this.currentStep)
             if (this.isSelectionApproval(effectiveCall)) {
               runtime.resume(event.call.callId, decision.result)
               yield* this.finishWithApproval(
@@ -820,6 +913,7 @@ export class AgentHarness {
               compactedMessages: event.compactedMessages,
               tokensBefore: event.tokensBefore,
               tokensAfter: event.tokensAfter,
+              ...(event.durable === undefined ? {} : { durable: event.durable }),
             })
             break
 
@@ -865,12 +959,8 @@ export class AgentHarness {
       if (timeoutHandle !== null) clearTimeout(timeoutHandle)
       this.steerQueue = []
       if (this.activeTurn?.id === turnId) this.activeTurn = null
-      // 优先按 identity 清理,避免抹掉后一轮刚注入的信号
-      if (turn.runtime.clearAbortSignal !== undefined) {
-        turn.runtime.clearAbortSignal(controller.signal)
-      } else if (this.activeTurn === null) {
-        turn.runtime.setAbortSignal?.(undefined)
-      }
+      this.releaseRuntimeSignal(turn)
+      this.notifyTurnEnd(turn)
     }
   }
 
@@ -881,6 +971,7 @@ export class AgentHarness {
     images: readonly AgentImage[],
     priorHistory: readonly AgentHistoryMessage[] | undefined,
     turnContext: ContextSnapshot | undefined,
+    isRetry: boolean,
   ): AsyncIterable<HarnessEvent> {
     const { id: turnId, controller } = turn
     const episode = runtime.beginTurn({
@@ -890,6 +981,7 @@ export class AgentHarness {
       ...(turnContext === undefined
         ? {}
         : { context: turnContext.text, contextHash: turnContext.hash }),
+      ...(isRetry ? { isRetry: true } : {}),
     })
     try {
       yield this.emit({ kind: 'episode-started', turnId, episode })
@@ -993,6 +1085,20 @@ export class AgentHarness {
             case 'thinking-done':
               yield this.emit({ kind: 'thinking-done', turnId })
               break
+            case 'thinking-meta':
+              yield this.emit({
+                kind: 'thinking-meta',
+                turnId,
+                toolCallIds: event.toolCallIds,
+                ...(event.reasoningContent === undefined
+                  ? {}
+                  : { reasoningContent: event.reasoningContent }),
+                ...(event.signature === undefined ? {} : { signature: event.signature }),
+                ...(event.thinkingBlocks === undefined
+                  ? {}
+                  : { thinkingBlocks: event.thinkingBlocks }),
+              })
+              break
             case 'text-delta':
               if (verifyFlow || approval !== undefined) break
               yield this.emit({ kind: 'text-delta', turnId, text: event.text })
@@ -1024,6 +1130,7 @@ export class AgentHarness {
                 compactedMessages: event.compactedMessages,
                 tokensBefore: event.tokensBefore,
                 tokensAfter: event.tokensAfter,
+                ...(event.durable === undefined ? {} : { durable: event.durable }),
               })
               break
             case 'request':
@@ -1139,7 +1246,7 @@ export class AgentHarness {
               runtime.resume(event.call.callId, decision.result)
               if (this.isSelectionApproval(effectiveCall)) approval = result
 
-              loopDetectedMessage = loopGuard(effectiveCall, result, decision)
+              loopDetectedMessage = loopGuard(effectiveCall, result, decision, step)
               break
             }
             case 'step-done':
@@ -1229,7 +1336,7 @@ export class AgentHarness {
       yield* this.settleReceipt(turnId)
       throw error
     } finally {
-      runtime.endTurn()
+      runtime.endTurn(episode)
     }
   }
 }

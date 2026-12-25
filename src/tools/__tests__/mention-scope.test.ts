@@ -7,7 +7,10 @@ import { buildSceneElement } from '../../canvas/layout/scene'
 import { encloses, overlaps } from '../../canvas/layout/spatial'
 import type { CanvasElement } from '../../shared/element'
 import type { ToolCall } from '../../shared/tool-protocol'
-import { createMentionScope } from '../mention-scope'
+import { createMentionScope, checkMentionPlan } from '../mention-scope'
+import { createBuiltinToolRegistry } from '../builtin'
+import { createMemoryStore } from '../memory-store'
+import { createTempIdScope } from '../temp-id'
 
 function card(
   id: string,
@@ -354,5 +357,131 @@ describe('场景 16 真实画布事务的 @ 局部编辑范围', () => {
     expect(createMentionScope('只改这两个，不要修改全图', ['redis']).restricted).toBe(true)
     expect(createMentionScope('请仅对这两个节点补充细节', ['redis']).restricted).toBe(true)
     expect(createMentionScope('不只改这一块，还要改其他节点', ['redis']).restricted).toBe(false)
+  })
+
+  it('全图模式附带 protectedIds 允许改其他元素，但拒绝修改或删除受保护元素及级联删除', async () => {
+    const scope = createMentionScope('把全图整理一下，不要动 @主标题', ['title'], {
+      protectedIds: ['title'],
+    })
+    expect(scope.restricted).toBe(false)
+    expect(scope.protectedIds.has('title')).toBe(true)
+
+    const store = createMemoryStore()
+    store.apply({
+      id: 'seed-protect',
+      episode: 'seed',
+      actorId: 'user',
+      origin: 'user',
+      hlc: { physical: 1, counter: 0 },
+      operations: [
+        { kind: 'create', element: card('title', '主标题', 0, 0) },
+        { kind: 'create', element: card('body', '正文卡片', 0, 120) },
+        {
+          kind: 'create',
+          element: {
+            type: 'connector',
+            id: 'edge-title',
+            fromId: 'title',
+            toId: 'body',
+            text: '连线',
+            position: { x: 0, y: 0 },
+            size: { width: 1, height: 1 },
+            style: {},
+          },
+        },
+      ],
+    })
+    const registry = createBuiltinToolRegistry()
+    const ctx = {
+      actorId: 'agent-test',
+      episode: 'ep-protect',
+      store,
+      tempIds: createTempIdScope(() => 'new-id'),
+      mentionScope: scope,
+    }
+
+    // 修改非受保护元素放行
+    const okUpdate = await registry.execute(update({ elementId: 'body', text: '新正文' }), ctx)
+    expect(okUpdate.ok).toBe(true)
+
+    // 修改受保护元素被拦截（dryRun 与 execute 一致）
+    const blockedUpdateCall = update({ elementId: 'title', text: '被误改' })
+    expect(await registry.dryRun(blockedUpdateCall, ctx)).toMatchObject({ kind: 'error' })
+    expect(await registry.execute(blockedUpdateCall, ctx)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('受保护'),
+    })
+
+    // 直接删除受保护元素被拦截
+    const blockedDeleteCall: ToolCall = {
+      toolName: 'delete_elements',
+      callId: 'del-title',
+      input: { elementIds: ['title'] },
+    }
+    expect(await registry.execute(blockedDeleteCall, ctx)).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('受保护'),
+    })
+
+    // 显式核对 checkMentionPlan 也拒绝级联删除中包含 protectedIds
+    const cascadeErr = checkMentionPlan(
+      {
+        creates: [],
+        updates: [],
+        deletes: [
+          { id: 'body', type: 'shape' },
+          { id: 'title', type: 'shape' },
+        ],
+      },
+      store.getDocument(),
+      scope,
+    )
+    expect(cascadeErr).toContain('受保护')
+  })
+
+  it('重试轮通过 initialDraftIds 允许修改与删除上轮已创建的草稿，仍拦截未提及原图存量元素', async () => {
+    const scope = createMentionScope('只改这两个节点', ['redis'], {
+      initialDraftIds: ['draft-card'],
+    })
+    expect(scope.restricted).toBe(true)
+    expect(scope.draftIds.has('draft-card')).toBe(true)
+
+    const store = createMemoryStore()
+    store.apply({
+      id: 'seed-retry',
+      episode: 'seed',
+      actorId: 'user',
+      origin: 'user',
+      hlc: { physical: 1, counter: 0 },
+      operations: [
+        { kind: 'create', element: card('redis', 'Redis 节点', 570, 100) },
+        { kind: 'create', element: card('mysql', 'MySQL 原件', 80, 100) },
+        { kind: 'create', element: card('draft-card', '上轮草稿', 570, 220) },
+      ],
+    })
+    const registry = createBuiltinToolRegistry()
+    const ctx = {
+      actorId: 'agent-test',
+      episode: 'ep-retry',
+      store,
+      tempIds: createTempIdScope(() => 'new-id'),
+      mentionScope: scope,
+    }
+
+    // 上轮草稿可修改与删除
+    expect(
+      await registry.execute(update({ elementId: 'draft-card', text: '修订草稿' }), ctx),
+    ).toMatchObject({ ok: true })
+    expect(
+      await registry.execute(
+        { toolName: 'delete_elements', callId: 'del-draft', input: { elementIds: ['draft-card'] } },
+        ctx,
+      ),
+    ).toMatchObject({ ok: true })
+
+    // 未提及的原图存量元素依然受限
+    expect(
+      await registry.execute(update({ elementId: 'mysql', text: '越界修改' }), ctx),
+    ).toMatchObject({ ok: false })
   })
 })
