@@ -756,3 +756,50 @@ it('菱形端点与障碍使用精确四边求交，路径既不穿体也允许�
   expect(path.slice(1).some((p, i) => segmentCrossesShape(path[i]!, p, midDiamond))).toBe(false)
   expect(hasHairpin(path)).toBe(false)
 })
+
+it('带长标签连线的受阻卡片紧邻出口引线时，先在未膨胀网格上保持有向搜索且零 180 度折返', () => {
+  const from = card('from', 0, 160)
+  const to = card('to', 560, 160)
+  // 障碍卡片紧邻出口引线右侧，按标签宽度膨胀后会封住 exit 周边网格边，未膨胀网格上仍有有向通路
+  const nearExit = { ...card('near', 176, 150), size: { width: 120, height: 100 } }
+  const upperWall = { ...card('upper', 40, 68), size: { width: 160, height: 80 } }
+  const lowerWall = { ...card('lower', 40, 252), size: { width: 160, height: 80 } }
+  const link: ConnectorElement = {
+    ...buildConnectorElement(from, to, 'right', 'left', '长标签紧邻出口障碍物绕行说明'),
+    id: 'labeled-near-exit',
+  }
+  const nodes = [from, to, nearExit, upperWall, lowerWall]
+  const map = Object.fromEntries([...nodes, link].map((el) => [el.id, el]))
+  const path = routeEdge(link, map)
+  expect(hasHairpin(path)).toBe(false)
+  for (const node of [nearExit, upperWall, lowerWall]) {
+    expect(path.slice(1).some((p, i) => segmentCrossesShape(path[i]!, p, node))).toBe(false)
+  }
+})
+
+it('分轨器收束共线引线点后不残留连续重合顶点，保持折角圆角路径', () => {
+  // 构造两条共享同一水平走廊的连线，使后画连线往回向端点收束到原引线位置
+  const topA = { ...card('top-a', 100, 100), size: { width: 200, height: 60 } }
+  const bottomLeft = { ...card('bottom-l', 0, 216), size: { width: 180, height: 50 } }
+  const bottomRight = { ...card('bottom-r', 240, 216), size: { width: 180, height: 50 } }
+  const first: ConnectorElement = {
+    ...buildConnectorElement(topA, bottomLeft, 'bottom', 'top'),
+    id: 'c-first',
+  }
+  const second: ConnectorElement = {
+    ...buildConnectorElement(topA, bottomRight, 'right', 'left'),
+    id: 'c-second',
+  }
+  const map = Object.fromEntries(
+    [topA, bottomLeft, bottomRight, first, second].map((el) => [el.id, el]),
+  )
+  for (const conn of [first, second]) {
+    const path = routeEdge(conn, map)
+    for (let i = 1; i < path.length; i++) {
+      const same =
+        Math.abs(path[i]!.x - path[i - 1]!.x) < 1e-6 && Math.abs(path[i]!.y - path[i - 1]!.y) < 1e-6
+      expect(same).toBe(false)
+    }
+    expect(resolveConnectorPath(conn, path).d).toContain(' Q ')
+  }
+})
