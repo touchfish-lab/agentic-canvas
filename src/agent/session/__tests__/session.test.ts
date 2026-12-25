@@ -531,6 +531,9 @@ describe('AgentSession', () => {
 
   it('SessionRecorder 把 compaction 事件写入 session', () => {
     const session = new AgentSession('canvas-compaction', storage)
+    session.append({ kind: 'user', turnId: 't-old', text: '旧轮输入' })
+    session.append({ kind: 'assistant', turnId: 't-old', text: '旧轮回答' })
+    session.append({ kind: 'user', turnId: 't-compact', text: '当前输入' })
     new SessionRecorder(session).onEvent({
       kind: 'compaction',
       turnId: 't-compact',

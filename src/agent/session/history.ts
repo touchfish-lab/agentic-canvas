@@ -42,14 +42,17 @@ export function buildSessionHistory(
   let seenCallIds = new Set<string>()
   let pendingReasoning = ''
   let pendingThinkingBlocks: AgentHistoryThinkingBlock[] = []
-  let pendingToolCallIds = new Set<string>()
+  interface StoredThinkingMeta {
+    readonly reasoningContent?: string
+    readonly thinkingBlocks?: readonly AgentHistoryThinkingBlock[]
+  }
+  const thinkingByCallId = new Map<string, StoredThinkingMeta>()
   const activeToolCallIds = new Set<string>()
   const deferredCanvasMessages: AgentHistoryMessage[] = []
 
   const resetPendingThinking = (): void => {
     pendingReasoning = ''
     pendingThinkingBlocks = []
-    pendingToolCallIds = new Set<string>()
   }
 
   const flushDeferredCanvas = (): void => {
@@ -58,27 +61,52 @@ export function buildSessionHistory(
     deferredCanvasMessages.length = 0
   }
 
+  const resolveThinkingForToolCalls = (
+    calls: readonly AgentHistoryToolCall[],
+  ): StoredThinkingMeta | undefined => {
+    if (calls.length === 0) return undefined
+    const matchedEntries: StoredThinkingMeta[] = []
+    const seenEntries = new Set<StoredThinkingMeta>()
+    for (const call of calls) {
+      const entry = thinkingByCallId.get(call.callId)
+      if (entry !== undefined && !seenEntries.has(entry)) {
+        seenEntries.add(entry)
+        matchedEntries.push(entry)
+      }
+    }
+    if (matchedEntries.length > 0) {
+      const reasoningParts = matchedEntries
+        .map((entry) => entry.reasoningContent)
+        .filter((part): part is string => part !== undefined && part !== '')
+      const blocks = matchedEntries.flatMap((entry) => entry.thinkingBlocks ?? [])
+      return {
+        ...(reasoningParts.length === 0 ? {} : { reasoningContent: reasoningParts.join('\n') }),
+        ...(blocks.length === 0 ? {} : { thinkingBlocks: blocks }),
+      }
+    }
+    if (pendingReasoning === '' && pendingThinkingBlocks.length === 0) return undefined
+    return {
+      ...(pendingReasoning === '' ? {} : { reasoningContent: pendingReasoning }),
+      ...(pendingThinkingBlocks.length === 0 ? {} : { thinkingBlocks: [...pendingThinkingBlocks] }),
+    }
+  }
+
   const flushAssistant = (): void => {
     if (assistantText === '' && toolCalls.length === 0) {
       resetPendingThinking()
       return
     }
-    const matchesPendingThinking =
-      toolCalls.length > 0 &&
-      (pendingToolCallIds.size === 0 ||
-        toolCalls.some((call) => pendingToolCallIds.has(call.callId)))
-    const reasoningContent =
-      matchesPendingThinking && pendingReasoning !== '' ? pendingReasoning : undefined
-    const thinkingBlocks =
-      matchesPendingThinking && pendingThinkingBlocks.length > 0
-        ? [...pendingThinkingBlocks]
-        : undefined
+    const thinkingMeta = resolveThinkingForToolCalls(toolCalls)
     messages.push({
       role: 'assistant',
       content: assistantText,
       ...(toolCalls.length === 0 ? {} : { toolCalls }),
-      ...(reasoningContent === undefined ? {} : { reasoningContent }),
-      ...(thinkingBlocks === undefined ? {} : { thinkingBlocks }),
+      ...(thinkingMeta?.reasoningContent === undefined
+        ? {}
+        : { reasoningContent: thinkingMeta.reasoningContent }),
+      ...(thinkingMeta?.thinkingBlocks === undefined
+        ? {}
+        : { thinkingBlocks: thinkingMeta.thinkingBlocks }),
     })
     for (const call of toolCalls) {
       activeToolCallIds.add(call.callId)
@@ -102,26 +130,48 @@ export function buildSessionHistory(
           ...(event.images === undefined ? {} : { images: event.images }),
         })
         break
-      case 'thinking':
-        if (event.text !== '') {
-          pendingReasoning =
-            pendingReasoning === '' ? event.text : `${pendingReasoning}\n${event.text}`
-        }
-        if (event.thinkingBlocks !== undefined && event.thinkingBlocks.length > 0) {
-          pendingThinkingBlocks.push(...event.thinkingBlocks)
-        } else if (event.signature !== undefined && event.signature !== '') {
-          pendingThinkingBlocks.push({
-            type: 'thinking',
-            thinking: event.text,
-            signature: event.signature,
-          })
-        }
-        if (event.toolCallIds !== undefined) {
+      case 'thinking': {
+        const blocks: AgentHistoryThinkingBlock[] =
+          event.thinkingBlocks !== undefined && event.thinkingBlocks.length > 0
+            ? [...event.thinkingBlocks]
+            : event.signature !== undefined && event.signature !== ''
+              ? [{ type: 'thinking', thinking: event.text, signature: event.signature }]
+              : []
+        if (event.toolCallIds !== undefined && event.toolCallIds.length > 0) {
+          const entry: StoredThinkingMeta = {
+            ...(event.text === '' ? {} : { reasoningContent: event.text }),
+            ...(blocks.length === 0 ? {} : { thinkingBlocks: blocks }),
+          }
           for (const callId of event.toolCallIds) {
-            pendingToolCallIds.add(callId)
+            const existing = thinkingByCallId.get(callId)
+            if (existing === undefined) {
+              thinkingByCallId.set(callId, entry)
+            } else {
+              const mergedReasoning =
+                existing.reasoningContent && entry.reasoningContent
+                  ? `${existing.reasoningContent}\n${entry.reasoningContent}`
+                  : (existing.reasoningContent ?? entry.reasoningContent)
+              const mergedBlocks = [
+                ...(existing.thinkingBlocks ?? []),
+                ...(entry.thinkingBlocks ?? []),
+              ]
+              thinkingByCallId.set(callId, {
+                ...(mergedReasoning === undefined ? {} : { reasoningContent: mergedReasoning }),
+                ...(mergedBlocks.length === 0 ? {} : { thinkingBlocks: mergedBlocks }),
+              })
+            }
+          }
+        } else {
+          if (event.text !== '') {
+            pendingReasoning =
+              pendingReasoning === '' ? event.text : `${pendingReasoning}\n${event.text}`
+          }
+          if (blocks.length > 0) {
+            pendingThinkingBlocks.push(...blocks)
           }
         }
         break
+      }
       case 'assistant':
         assistantText += event.text
         break

@@ -20,38 +20,54 @@ function combineVisionSignal(signal: AbortSignal): AbortSignal {
   return typeof AbortSignal.any === 'function' ? AbortSignal.any([timeout, signal]) : signal
 }
 
-function wrapProvidersWithSignal(
+function createVisionAbortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException('本轮已停止，参考图分析已取消', 'AbortError')
+}
+
+export function wrapProvidersWithSignal(
   providers: readonly VisionProvider[],
   signal: AbortSignal,
 ): VisionProvider[] {
   return providers.map((provider) => {
-    if (provider.id !== 'remote-vlm' || provider.kind !== 'remote') return provider
+    if (provider.id === 'remote-vlm' && provider.kind === 'remote') {
+      return {
+        id: provider.id,
+        kind: provider.kind,
+        async analyze(imageUrl: string): Promise<VisionProviderOutput> {
+          if (signal.aborted) throw createVisionAbortError(signal)
+          const response = await fetch('/api/vision', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ imageUrl }),
+            signal: combineVisionSignal(signal),
+          })
+          const payload = (await response
+            .json()
+            .catch(() => ({}))) as Partial<VisionProviderOutput> & {
+            error?: string
+          }
+          if (!response.ok || payload.artDirection === undefined) {
+            throw new Error(payload.error ?? `VLM 分析失败(HTTP ${response.status})`)
+          }
+          return {
+            provider: payload.provider ?? provider.id,
+            artDirection: payload.artDirection,
+            ...(payload.analysis === undefined ? {} : { analysis: payload.analysis }),
+            ...(payload.caption === undefined ? {} : { caption: payload.caption }),
+            ...(payload.confidence === undefined ? {} : { confidence: payload.confidence }),
+            rationale: payload.rationale ?? ['remote VLM result'],
+          }
+        },
+      }
+    }
     return {
       id: provider.id,
       kind: provider.kind,
       async analyze(imageUrl: string): Promise<VisionProviderOutput> {
-        const response = await fetch('/api/vision', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ imageUrl }),
-          signal: combineVisionSignal(signal),
-        })
-        const payload = (await response
-          .json()
-          .catch(() => ({}))) as Partial<VisionProviderOutput> & {
-          error?: string
-        }
-        if (!response.ok || payload.artDirection === undefined) {
-          throw new Error(payload.error ?? `VLM 分析失败(HTTP ${response.status})`)
-        }
-        return {
-          provider: payload.provider ?? provider.id,
-          artDirection: payload.artDirection,
-          ...(payload.analysis === undefined ? {} : { analysis: payload.analysis }),
-          ...(payload.caption === undefined ? {} : { caption: payload.caption }),
-          ...(payload.confidence === undefined ? {} : { confidence: payload.confidence }),
-          rationale: payload.rationale ?? ['remote VLM result'],
-        }
+        if (signal.aborted) throw createVisionAbortError(signal)
+        return raceWithSignal(provider.analyze(imageUrl), signal)
       },
     }
   })

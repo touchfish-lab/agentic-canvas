@@ -86,13 +86,21 @@ function isAuxiliaryUserContent(content: string): boolean {
 function findLastOriginalUserIndex(
   messages: readonly ProviderMessage[],
   expectedText: string,
+  hasImages: boolean,
 ): number {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const msg = messages[index]
     if (msg?.role !== 'user') continue
     if (msg.content.includes('<compacted-summary>')) break
-    if (msg.content === expectedText) return index
-    if (!isAuxiliaryUserContent(msg.content)) return index
+    if (expectedText !== '') {
+      if (msg.content === expectedText || msg.content.startsWith(`${expectedText}\n`)) {
+        return index
+      }
+    } else if (hasImages && (msg.images?.length ?? 0) > 0 && !isAuxiliaryUserContent(msg.content)) {
+      return index
+    }
+    // 遇到上一轮不相关的非辅助用户指令时停止回溯，防止误把旧轮指令当成本轮重试目标
+    if (!isAuxiliaryUserContent(msg.content)) break
   }
   return -1
 }
@@ -123,7 +131,11 @@ function prepareTurnMessages(
   }
 
   const last = messages.at(-1)!
-  const origUserIdx = findLastOriginalUserIndex(messages, input.message)
+  const origUserIdx = findLastOriginalUserIndex(
+    messages,
+    input.message,
+    (input.images?.length ?? 0) > 0,
+  )
 
   // 上一次尝试在产生任何助手/工具输出前失败：直接复用尾端相同 user 消息，绝不重复追加
   if (last.role === 'user' && last.content === input.message) {
@@ -431,7 +443,10 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
   /** 两种入口共用恢复逻辑。只有流完整结束后，调用方才会把缓冲的工具交给执行端。 */
   private async *streamResponse(
     request: RequestAssembly,
+    turnEpisode: string,
+    turnSignal: AbortSignal | undefined,
   ): AsyncIterable<ProviderStreamEvent | { kind: 'request'; request: RequestAssembly }> {
+    const isStaleOrAborted = () => turnSignal?.aborted === true || this.turnEpisode !== turnEpisode
     let previousText: string | undefined
     let retryingTool = false
     while (true) {
@@ -444,7 +459,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           messages: request.messages,
           tools: request.tools,
           ...(request.system === undefined ? {} : { system: request.system }),
-          ...(this.signal === undefined ? {} : { signal: this.signal }),
+          ...(turnSignal === undefined ? {} : { signal: turnSignal }),
           ...(this.thinkingEffort === undefined ? {} : { thinkingEffort: this.thinkingEffort }),
         })) {
           if (event.kind === 'tool-call-args-delta') emittedArgs = true
@@ -469,7 +484,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         }
         return
       } catch (error) {
-        if (this.recoveryUsed || this.signal?.aborted) throw error
+        if (this.recoveryUsed || isStaleOrAborted()) throw error
         // 流正常提前结束时适配器标记中断，连接重置时浏览器直接抛出网络异常。
         const interrupted =
           emittedArgs &&
@@ -491,12 +506,19 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         request = next.request
         // 清除旧预览，交回 Harness 检查整轮超时和取消。
         yield { kind: 'request', request }
-        this.signal?.throwIfAborted()
+        turnSignal?.throwIfAborted()
+        if (this.turnEpisode !== turnEpisode) {
+          throw new DOMException('已取消本轮生成', 'AbortError')
+        }
       }
     }
   }
 
   async *streamStep(): AsyncIterable<StepStreamEvent> {
+    const turnEpisode = this.turnEpisode
+    const turnSignal = this.activeTurnSignal ?? this.signal
+    const isStaleOrAborted = () => turnSignal?.aborted === true || this.turnEpisode !== turnEpisode
+
     while (true) {
       const prepared = this.preparedStep
       this.preparedStep = undefined
@@ -522,7 +544,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           }
         | undefined
       try {
-        for await (const event of this.streamResponse(prepared.request)) {
+        for await (const event of this.streamResponse(prepared.request, turnEpisode, turnSignal)) {
           if (event.kind === 'request') {
             calls.length = 0
             thinkingMeta = undefined
@@ -553,7 +575,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
               toolName: event.toolName,
               delta: event.delta,
               partialJson: event.partialJson,
-              episode: this.turnEpisode,
+              episode: turnEpisode,
             }
           } else if (event.kind === 'tool-call') {
             if (thinkingOpen) {
@@ -568,8 +590,8 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           yield { kind: 'thinking-done' }
         }
       } catch (error) {
-        // 仅当本轮取消信号真实触发时归类为 aborted；上游 TimeoutError/AbortError 归类为可重试 provider_error
-        if (this.signal?.aborted) {
+        // 仅当本轮取消信号真实触发或本轮已被新轮接管时归类为 aborted，绝不覆盖新轮状态
+        if (isStaleOrAborted()) {
           yield {
             kind: 'error',
             error: { code: 'aborted', message: '已取消本轮生成', retryable: false },
@@ -592,7 +614,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           this.recoveryUsed = 'transient'
           if (thinkingOpen) yield { kind: 'thinking-done' }
           try {
-            await sleepAbortable(250, this.signal)
+            await sleepAbortable(250, turnSignal)
           } catch {
             yield {
               kind: 'error',
@@ -601,7 +623,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             yield { kind: 'step-done', hasToolCalls: false }
             return
           }
-          if (this.signal?.aborted) {
+          if (isStaleOrAborted()) {
             yield {
               kind: 'error',
               error: { code: 'aborted', message: '已取消本轮生成', retryable: false },
@@ -621,6 +643,14 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           this.compactionSignature = undefined
           this.requestSignature = undefined
           const next = await this.prepareStep(this.planner)
+          if (isStaleOrAborted()) {
+            yield {
+              kind: 'error',
+              error: { code: 'aborted', message: '已取消本轮生成', retryable: false },
+            }
+            yield { kind: 'step-done', hasToolCalls: false }
+            return
+          }
           if (next.compaction.summary !== undefined) {
             yield {
               kind: 'compaction',
@@ -666,6 +696,14 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             }
           }
           const next = await this.prepareStep(this.planner)
+          if (isStaleOrAborted()) {
+            yield {
+              kind: 'error',
+              error: { code: 'aborted', message: '已取消本轮生成', retryable: false },
+            }
+            yield { kind: 'step-done', hasToolCalls: false }
+            return
+          }
           yield { kind: 'request', request: next.request }
           continue
         }
@@ -676,6 +714,15 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
             message: describeProviderError(error),
             retryable: true,
           },
+        }
+        yield { kind: 'step-done', hasToolCalls: false }
+        return
+      }
+
+      if (isStaleOrAborted()) {
+        yield {
+          kind: 'error',
+          error: { code: 'aborted', message: '已取消本轮生成', retryable: false },
         }
         yield { kind: 'step-done', hasToolCalls: false }
         return
@@ -730,7 +777,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         }
       }
       for (const call of calls) {
-        yield { kind: 'tool-call', call, episode: this.turnEpisode }
+        yield { kind: 'tool-call', call, episode: turnEpisode }
       }
       yield { kind: 'step-done', hasToolCalls: true }
       return
@@ -794,6 +841,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
   private async generateSummary(
     oldMessages: readonly ProviderMessage[],
+    signal: AbortSignal | undefined = this.activeTurnSignal ?? this.signal,
   ): Promise<string | undefined> {
     if (oldMessages.length === 0) return undefined
     const chunks: string[] = []
@@ -803,7 +851,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         messages: [...oldMessages, { role: 'user', content: COMPACTION_INSTRUCTION }],
         tools: [],
         ...(this.systemContext === undefined ? {} : { system: this.systemContext }),
-        ...(this.signal === undefined ? {} : { signal: this.signal }),
+        ...(signal === undefined ? {} : { signal }),
       })) {
         if (event.kind === 'text-delta') chunks.push(event.text)
       }
@@ -834,6 +882,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     this.recoveryUsed = undefined
     const episode = createEpisodeId()
     const turnSignal = this.signal
+    const isStaleOrAborted = () => turnSignal?.aborted === true || this.turnEpisode !== episode
     this.turnEpisode = episode
     this.activeTurnSignal = turnSignal
     this.systemContext = input.context
@@ -866,7 +915,8 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           request.plan.summary !== undefined &&
           request.plan.oldMessages.length > 0
         ) {
-          const generated = await this.generateSummary(request.plan.oldMessages)
+          const generated = await this.generateSummary(request.plan.oldMessages, turnSignal)
+          if (isStaleOrAborted()) throw new DOMException('已取消本轮生成', 'AbortError')
           if (generated !== undefined) {
             this.generatedSummary = generated
             request = this.buildRequest(generated)
@@ -908,7 +958,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
 
         let streamError: unknown
         try {
-          for await (const event of this.streamResponse(request.request)) {
+          for await (const event of this.streamResponse(request.request, episode, turnSignal)) {
             if (event.kind === 'request') {
               calls.length = 0
               thinkingMeta = undefined
@@ -933,6 +983,10 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
           }
         } catch (error) {
           streamError = error
+        }
+
+        if (isStaleOrAborted()) {
+          throw streamError ?? new DOMException('已取消本轮生成', 'AbortError')
         }
 
         if (
@@ -1008,6 +1062,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
         for (const call of calls) {
           yield { kind: 'tool-call', call, episode }
           const result = await this.waitForResume(call.callId)
+          if (isStaleOrAborted()) throw new DOMException('已取消本轮生成', 'AbortError')
           this.messages.push({
             role: 'tool',
             toolCallId: call.callId,
@@ -1019,7 +1074,7 @@ export class ProviderRuntime implements AgentRuntime, SteppableRuntime {
     } catch (error) {
       yield {
         kind: 'error',
-        error: this.signal?.aborted
+        error: isStaleOrAborted()
           ? { code: 'aborted', message: '已取消本轮生成', retryable: false }
           : {
               code: 'provider_error',

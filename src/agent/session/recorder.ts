@@ -17,7 +17,8 @@ export interface DetachSessionOptions {
 interface CompactionUnit {
   readonly eventIds: string[]
   readonly messageCount: number
-  readonly lastSurfaceId: string
+  /** 本单元在完整事件日志中的实际时间终点下标（compaction 单元按其遮蔽的原始事件计算） */
+  readonly chronologicalEndIndex: number
 }
 
 /**
@@ -25,7 +26,7 @@ interface CompactionUnit {
  * - 仅遮蔽前 compactedMessages 条历史消息对应的最旧事件；
  * - 绝不遮蔽当前 turnId、当前指令的原始非 steer user 及其重试尝试；
  * - 绝不在 tool-call 与其配对的 tool-result 之间切断；
- * - 若被遮蔽的是旧 compaction，展开其 shadowedEventIds 防止旧消息复活。
+ * - 若被遮蔽的是旧 compaction，展开其 shadowedEventIds 防止旧消息复活，并按原始事件位置计算时间终点。
  */
 function computeShadowedEventIds(
   session: AgentSession,
@@ -35,6 +36,15 @@ function computeShadowedEventIds(
   if (compactedMessages <= 0) return []
   const surface = session.surfaceEvents()
   if (surface.length === 0) return []
+
+  const allEvents = session.events()
+  const allIndexById = new Map<string, number>()
+  const eventById = new Map<string, AgentSessionEvent>()
+  for (let i = 0; i < allEvents.length; i += 1) {
+    const entry = allEvents[i]!
+    allIndexById.set(entry.id, i)
+    eventById.set(entry.id, entry)
+  }
 
   let lastInstructionIdx = -1
   for (let index = surface.length - 1; index >= 0; index -= 1) {
@@ -58,10 +68,17 @@ function computeShadowedEventIds(
     const entry = eligible[index]!
     if (entry.kind === 'compaction') {
       if (entry.summary !== '') {
+        let chronologicalEndIndex = -1
+        for (const shadowedId of entry.shadowedEventIds) {
+          const shadowedEvent = eventById.get(shadowedId)
+          if (shadowedEvent === undefined || shadowedEvent.kind === 'compaction') continue
+          const pos = allIndexById.get(shadowedId) ?? -1
+          if (pos > chronologicalEndIndex) chronologicalEndIndex = pos
+        }
         units.push({
           eventIds: [entry.id, ...entry.shadowedEventIds],
           messageCount: 1,
-          lastSurfaceId: entry.id,
+          chronologicalEndIndex,
         })
       }
       index += 1
@@ -71,7 +88,7 @@ function computeShadowedEventIds(
       units.push({
         eventIds: [entry.id],
         messageCount: 1,
-        lastSurfaceId: entry.id,
+        chronologicalEndIndex: allIndexById.get(entry.id) ?? -1,
       })
       index += 1
       continue
@@ -80,7 +97,7 @@ function computeShadowedEventIds(
       const eventIds: string[] = []
       const callIds = new Set<string>()
       let hasAssistantOrTool = false
-      let lastSurfaceId = entry.id
+      let chronologicalEndIndex = -1
       while (
         index < eligible.length &&
         (eligible[index]!.kind === 'thinking' ||
@@ -89,7 +106,8 @@ function computeShadowedEventIds(
       ) {
         const current = eligible[index]!
         eventIds.push(current.id)
-        lastSurfaceId = current.id
+        const pos = allIndexById.get(current.id) ?? -1
+        if (pos > chronologicalEndIndex) chronologicalEndIndex = pos
         if (current.kind === 'assistant') hasAssistantOrTool = true
         if (current.kind === 'tool-call') {
           hasAssistantOrTool = true
@@ -105,7 +123,7 @@ function computeShadowedEventIds(
         continue
       }
       if (callIds.size === 0) {
-        units.push({ eventIds, messageCount: 1, lastSurfaceId })
+        units.push({ eventIds, messageCount: 1, chronologicalEndIndex })
         continue
       }
       // 把紧随其后的配对 tool-result 与同一 assistant 合并为原子单元，避免切在工具对中间
@@ -113,7 +131,8 @@ function computeShadowedEventIds(
       while (index < eligible.length && eligible[index]!.kind === 'tool-result') {
         const current = eligible[index]!
         eventIds.push(current.id)
-        lastSurfaceId = current.id
+        const pos = allIndexById.get(current.id) ?? -1
+        if (pos > chronologicalEndIndex) chronologicalEndIndex = pos
         resultCount += 1
         index += 1
       }
@@ -121,7 +140,7 @@ function computeShadowedEventIds(
       units.push({
         eventIds,
         messageCount: 1 + pairedResults,
-        lastSurfaceId,
+        chronologicalEndIndex,
       })
       continue
     }
@@ -139,26 +158,26 @@ function computeShadowedEventIds(
 
   const shadowed = new Set<string>()
   let counted = 0
-  let lastShadowedSurfaceId: string | undefined
+  let maxChronologicalIndex = -1
   for (const unit of units) {
     if (counted >= compactedMessages) break
     if (counted + unit.messageCount > compactedMessages && counted > 0) break
     for (const id of unit.eventIds) shadowed.add(id)
     counted += unit.messageCount
-    lastShadowedSurfaceId = unit.lastSurfaceId
+    if (unit.chronologicalEndIndex > maxChronologicalIndex) {
+      maxChronologicalIndex = unit.chronologicalEndIndex
+    }
   }
 
-  if (lastShadowedSurfaceId === undefined) return []
+  if (shadowed.size === 0) return []
 
-  // 将被遮蔽区间之前相关的 thinking 事件一并遮蔽，避免残余 thinking 污染后续未压缩步骤
-  const allEvents = session.events()
-  const lastAllIndex = allEvents.findIndex((entry) => entry.id === lastShadowedSurfaceId)
+  // 将被遮蔽时间区间内的 thinking 事件一并遮蔽，避免残余 thinking 污染后续未压缩步骤
   const stopSurfaceId = surface[stopIndex]?.id
   const stopAllIndex =
     stopSurfaceId === undefined
       ? allEvents.length
-      : allEvents.findIndex((entry) => entry.id === stopSurfaceId)
-  const bound = Math.min(lastAllIndex, stopAllIndex - 1)
+      : (allIndexById.get(stopSurfaceId) ?? allEvents.length)
+  const bound = Math.min(maxChronologicalIndex, stopAllIndex - 1)
   for (let i = 0; i <= bound; i += 1) {
     const entry = allEvents[i]!
     if (entry.kind === 'thinking' && entry.turnId !== currentTurnId) {
@@ -452,15 +471,17 @@ export class SessionRecorder implements HarnessPlugin {
       case 'compaction': {
         // 临时溢出降级或空摘要不持久化为长期 checkpoint，防止永久遮蔽历史或当前指令
         if (event.durable === false || event.summary.trim() === '') break
-        const compactionId =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID()
-            : `compaction-${Date.now()}`
         const shadowedEventIds = computeShadowedEventIds(
           this.session,
           event.turnId,
           event.compactedMessages,
         )
+        // 无任何可遮蔽事件时跳过持久化，防止覆盖先前 compaction 导致已压缩旧事件复活
+        if (shadowedEventIds.length === 0) break
+        const compactionId =
+          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+            ? crypto.randomUUID()
+            : `compaction-${Date.now()}`
         this.session.append({
           kind: 'compaction-start',
           turnId: event.turnId,
