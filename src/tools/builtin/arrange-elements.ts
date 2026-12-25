@@ -97,6 +97,31 @@ function flowColumns(cards: readonly CanvasElement[], width: number, height: num
   return best
 }
 
+function hasUniformInternalFlowAxis(
+  elements: Readonly<Record<string, CanvasElement>>,
+  selectedIds: ReadonlySet<string>,
+): boolean {
+  let axisPair: string | null = null
+  let count = 0
+  for (const el of Object.values(elements)) {
+    if (el.type !== 'connector' || !selectedIds.has(el.fromId) || !selectedIds.has(el.toId))
+      continue
+    const from = el.fromAnchor
+    const to = el.toAnchor
+    const isAxisPair =
+      (from === 'bottom' && to === 'top') ||
+      (from === 'top' && to === 'bottom') ||
+      (from === 'right' && to === 'left') ||
+      (from === 'left' && to === 'right')
+    if (!isAxisPair) return false
+    const key = `${from}->${to}`
+    if (axisPair === null) axisPair = key
+    else if (axisPair !== key) return false
+    count += 1
+  }
+  return count >= 2
+}
+
 /** 仅起点有箭头时，实际依赖从 toId 指向 fromId。无向、双向边仍参与几何检查。 */
 function directedGraph(links: readonly ConnectorElement[]) {
   const directed = directedConnectors(links)
@@ -254,17 +279,19 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
   const cellWidth = Math.max(...targets.map((element) => element.size.width))
   const cellHeight = Math.max(...targets.map((element) => element.size.height))
   const columnsInput = call.input.columns
+  const flowGrid =
+    layout === 'grid' &&
+    columnsInput === undefined &&
+    targets.length >= 5 &&
+    Object.values(document.elements).some(
+      (n) => n.type === 'connector' && seen.has(n.fromId) && seen.has(n.toId),
+    )
   let columns: number
   if (layout === 'row') columns = targets.length
   else if (layout === 'column') columns = 1
   else if (columnsInput !== undefined)
     columns = typeof columnsInput === 'number' ? columnsInput : NaN
   else {
-    const flowGrid =
-      targets.length >= 5 &&
-      Object.values(document.elements).some(
-        (n) => n.type === 'connector' && seen.has(n.fromId) && seen.has(n.toId),
-      )
     columns = flowGrid
       ? flowColumns(targets, cellWidth, cellHeight, gap)
       : Math.ceil(Math.sqrt(targets.length))
@@ -318,7 +345,12 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
       projected[node.id] = { ...node, position: nextPosition }
     }
   }
-  const connectorUpdates = computeConnectorAnchorUpdates(projected, seen)
+  const preserveUniformFlow = flowGrid && hasUniformInternalFlowAxis(document.elements, seen)
+  const connectorUpdates = computeConnectorAnchorUpdates(projected, seen).filter((update) => {
+    if (!preserveUniformFlow) return true
+    const edge = projected[update.elementId]
+    return !(edge?.type === 'connector' && seen.has(edge.fromId) && seen.has(edge.toId))
+  })
   if (adaptiveGrid) {
     // 未移动的分区不应被标为 AI 改动。预览与写入使用同一份实际目标。
     const moved = targets.filter(({ id, position }) => {

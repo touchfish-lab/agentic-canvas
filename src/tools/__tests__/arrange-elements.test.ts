@@ -801,4 +801,33 @@ describe('arrange_elements', () => {
     expect(updated).toMatchObject({ fromAnchor: 'right', toAnchor: 'left' })
     expect(updated.position.y).toBeLessThan(500)
   })
+
+  it('带环多节点流程使用自适应 flow-grid 整理时，保留统一显式流向轴锚点', async () => {
+    const nodes = Array.from({ length: 6 }, (_, i) => ({
+      ...shape('step-' + i, 100 + i * 10, 100 + i * 10),
+      size: { width: 180, height: 100 },
+    }))
+    const pairs: readonly [number, number][] = [
+      [0, 1],
+      [1, 2],
+      [2, 3],
+      [3, 4],
+      [4, 1],
+      [4, 5],
+    ]
+    const edges = pairs.map(([from, to], idx) => ({
+      ...buildConnectorElement(nodes[from]!, nodes[to]!, 'bottom', 'top', `分支${idx}`),
+      id: `edge-${idx}`,
+    }))
+    const { registry, store, ctx } = setup([...nodes, ...edges])
+    const result = await registry.execute(
+      call('grid', { elementIds: nodes.map((n) => n.id), gap: 72 }),
+      ctx,
+    )
+    if (!result.ok) throw new Error(result.message)
+    for (const edge of edges) {
+      const stored = store.getDocument().elements[edge.id]!
+      expect(stored).toMatchObject({ fromAnchor: 'bottom', toAnchor: 'top' })
+    }
+  })
 })
