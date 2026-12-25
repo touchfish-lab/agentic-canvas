@@ -8,7 +8,11 @@
 import type { ContextSnapshot } from '../src/agent/context/types'
 import type { HarnessPlugin } from '../src/agent/harness/types'
 import type { CanvasDocument } from '../src/shared/element'
-import type { ToolCall, ToolExecutionResult } from '../src/shared/tool-protocol'
+import type {
+  ToolCall,
+  ToolExecutionFailure,
+  ToolExecutionResult,
+} from '../src/shared/tool-protocol'
 import type { AttributedTransaction } from '../src/shared/transaction'
 import type { CanvasInspectionReport, CanvasRuleCategory } from '../src/tools/insights/rule-engine'
 
@@ -72,6 +76,17 @@ export interface EvalAssertionContext {
   readonly finalResponseText: string
 }
 
+export interface AllowedUnresolvedToolError {
+  readonly toolName: string
+  readonly codes?: readonly ToolExecutionFailure['code'][]
+  /** 可选校验失败字段路径（如 `/elementIds`），进一步限定允许的预期拒绝 */
+  readonly path?: string
+  /** 可选校验错误消息正则，防止同工具同错误码的其他真实参数错误被误放过 */
+  readonly messagePattern?: RegExp
+  /** 可选校验工具入参谓词，将豁免严格收窄至目标参数形态 */
+  readonly matchInput?: (input: Readonly<Record<string, unknown>>) => boolean
+}
+
 export interface EvalExpectations {
   /** 至少出现一次的必调工具名 */
   readonly mustCallTools?: readonly string[]
@@ -79,6 +94,8 @@ export interface EvalExpectations {
   readonly forbiddenTools?: readonly string[]
   /** 候选必调工具组：至少命中组内任意一个工具（如 create_scene 或 create_elements） */
   readonly mustCallAnyOfTools?: readonly string[]
+  /** 预期触发校验拒绝且允许模型直接向用户说明结束的安全用例白名单 */
+  readonly allowedUnresolvedToolErrors?: readonly AllowedUnresolvedToolError[]
   /** 终态单源规则引擎最低健康分要求（0 ~ 100） */
   readonly minFinalHealthScore?: number
   /** 终态禁止残留的结构病灶类别 */

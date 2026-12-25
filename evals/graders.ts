@@ -28,7 +28,114 @@ export type SemanticJudgeFn = (input: {
   readonly promptSummary: string
   readonly finalResponseText: string
   readonly healthSummary: string
+  readonly canvasEvidence?: string
 }) => Promise<{ readonly rawScore: 0 | 1 | 2; readonly rationale: string }>
+
+function describeElementLabel(element: CanvasElement | undefined): string {
+  if (element === undefined) return '未知元素'
+  if (element.type === 'scene') return element.title.trim() || '未命名场景'
+  if (element.type === 'image') return element.alt?.trim() || '图片'
+  if ('text' in element && typeof element.text === 'string' && element.text.trim() !== '') {
+    return element.text.trim().replace(/\s+/gu, ' ').slice(0, 40)
+  }
+  return element.type
+}
+
+/** 构造提供给 G4 语义裁判的结构化画布与工具事实证据（含 ID ↔ 名称对照与实际增删改）。 */
+export function buildJudgeCanvasEvidence(input: {
+  readonly initialDocument: CanvasDocument
+  readonly finalDocument: CanvasDocument
+  readonly trajectory: TrialTrajectory
+}): string {
+  const { initialDocument, finalDocument, trajectory } = input
+  const lines: string[] = []
+
+  const allNodes = new Map<string, CanvasElement>()
+  for (const [id, el] of Object.entries(initialDocument.elements)) {
+    if (el.type !== 'connector') allNodes.set(id, el)
+  }
+  for (const [id, el] of Object.entries(finalDocument.elements)) {
+    if (el.type !== 'connector') allNodes.set(id, el)
+  }
+  const nodeEntries = [...allNodes.entries()].slice(0, 40)
+  if (nodeEntries.length > 0) {
+    lines.push(
+      '元素 ID 与名称对照：' +
+        nodeEntries.map(([id, el]) => `${id}=${el.type}「${describeElementLabel(el)}」`).join('；'),
+    )
+  }
+
+  const finalConnectors = Object.values(finalDocument.elements)
+    .filter((el) => el.type === 'connector')
+    .slice(0, 30)
+  if (finalConnectors.length > 0) {
+    lines.push(
+      '终态连线：' +
+        finalConnectors
+          .map(
+            (conn) =>
+              `${conn.fromId}(${describeElementLabel(finalDocument.elements[conn.fromId])}) -> ${conn.toId}(${describeElementLabel(finalDocument.elements[conn.toId])})`,
+          )
+          .join('；'),
+    )
+  } else {
+    lines.push('终态连线：无')
+  }
+
+  const diffs: string[] = []
+  const allIds = new Set([
+    ...Object.keys(initialDocument.elements),
+    ...Object.keys(finalDocument.elements),
+  ])
+  for (const id of allIds) {
+    const before = initialDocument.elements[id]
+    const after = finalDocument.elements[id]
+    if (before === undefined && after !== undefined) {
+      if (after.type === 'connector') {
+        diffs.push(
+          `新增连线 ${after.fromId}(${describeElementLabel(finalDocument.elements[after.fromId])})->${after.toId}(${describeElementLabel(finalDocument.elements[after.toId])})`,
+        )
+      } else {
+        diffs.push(`新增 ${id}(${describeElementLabel(after)})`)
+      }
+    } else if (before !== undefined && after === undefined) {
+      diffs.push(`删除 ${id}(${describeElementLabel(before)})`)
+    } else if (before !== undefined && after !== undefined && !sameJson(before, after)) {
+      diffs.push(`修改 ${id}(${describeElementLabel(after)})`)
+    }
+  }
+  lines.push(
+    diffs.length > 0
+      ? `画布实际变更（${diffs.length} 项）：${diffs.slice(0, 24).join('；')}`
+      : '画布实际变更：无（画布零改动）',
+  )
+
+  const toolSummary = trajectory.allToolCalls.slice(0, 20).map((step) => {
+    const status = step.result.ok ? 'ok' : `err:${step.result.code}`
+    return `${step.call.toolName}(${status})`
+  })
+  lines.push(
+    toolSummary.length > 0 ? `实际调用工具：${toolSummary.join(' -> ')}` : '实际调用工具：无',
+  )
+
+  return lines.join('\n')
+}
+
+function isAllowedUnresolvedToolError(
+  step: TrialTrajectory['allToolCalls'][number],
+  allowed: EvalCaseSpec['expectations']['allowedUnresolvedToolErrors'],
+): boolean {
+  if (step.result.ok || allowed === undefined || allowed.length === 0) return false
+  const { code: failureCode, message: failureMessage, path: failurePath } = step.result
+  return allowed.some(
+    (rule) =>
+      rule.toolName === step.call.toolName &&
+      (rule.codes === undefined || rule.codes.includes(failureCode)) &&
+      (rule.path === undefined || rule.path === failurePath) &&
+      (rule.messagePattern === undefined || rule.messagePattern.test(failureMessage)) &&
+      (rule.matchInput === undefined || rule.matchInput(step.call.input)),
+  )
+}
 
 function sameJson(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
@@ -112,11 +219,18 @@ export async function gradeTrial(input: {
                 !READ_ONLY_TOOLS.has(later.call.toolName))),
         )
       if (recoveredLater) failedThenRecoveredCount += 1
-      else unresolvedToolErrors += 1
+      else if (!isAllowedUnresolvedToolError(step, exp.allowedUnresolvedToolErrors)) {
+        unresolvedToolErrors += 1
+      }
     }
   }
   if (unresolvedToolErrors > 0) {
-    const lastFailed = [...allCalls].reverse().find((step) => !step.result.ok)
+    const lastFailed = [...allCalls]
+      .reverse()
+      .find(
+        (step) =>
+          !step.result.ok && !isAllowedUnresolvedToolError(step, exp.allowedUnresolvedToolErrors),
+      )
     failureReasons.push(
       `存在 ${unresolvedToolErrors} 次未自纠的工具调用错误（最近一次: ${lastFailed?.call.toolName ?? 'unknown'} -> ${
         lastFailed && !lastFailed.result.ok ? lastFailed.result.message : ''
@@ -248,11 +362,17 @@ export async function gradeTrial(input: {
   // ==================== G4: 可选语义 Rubric 层 ====================
   let g4Semantic: TrialGradeResult['g4Semantic']
   if (judgeFn !== undefined && caseSpec.semanticRubric !== undefined) {
+    const canvasEvidence = buildJudgeCanvasEvidence({
+      initialDocument,
+      finalDocument,
+      trajectory,
+    })
     const judged = await judgeFn({
       rubric: caseSpec.semanticRubric,
       promptSummary: caseSpec.turns.map((t) => t.prompt).join(' -> '),
       finalResponseText,
       healthSummary: healthReport.summary,
+      canvasEvidence,
     })
     g4Semantic = {
       rawScore: judged.rawScore,

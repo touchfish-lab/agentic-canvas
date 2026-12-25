@@ -6,6 +6,8 @@
  * 自动聚合 Pass@1、Pass^k、平均健康分、选区零误伤率、P95 耗时、失败根因分类与饱和类别检测。
  */
 
+import { createContextSnapshot, resolveCanvasContextBudget } from '../src/agent/context'
+import { estimateJsonTokens, estimateTokens } from '../src/agent/context/tokens'
 import { AgentHarness } from '../src/agent/harness'
 import { createAnthropicProvider, createOpenAICompatibleProvider } from '../src/agent/runtime'
 import { AgentSession, SessionRecorder } from '../src/agent/session'
@@ -23,6 +25,8 @@ import type {
   RuntimeConfig,
 } from '../src/shared/agent-runtime'
 import { createEmptyCanvasDocument, type CanvasDocument } from '../src/shared/element'
+import type { CanvasStore } from '../src/shared/store'
+import { createBuiltinToolRegistry } from '../src/tools/builtin'
 import { gradeTrial, type SemanticJudgeFn } from './graders'
 import { EvalTraceCollector } from './tracer'
 import type {
@@ -76,6 +80,71 @@ function percentile95(values: readonly number[]): number {
   return Math.round(sorted[idx] ?? 0)
 }
 
+const DEFAULT_EVAL_OUTPUT_TOKENS = 2_048
+const REAL_PROVIDER_TURN_RESERVE_TOKENS = 2_400
+
+let cachedBuiltinToolsTokens: number | undefined
+
+function getBuiltinToolsTokens(): number {
+  if (cachedBuiltinToolsTokens === undefined) {
+    cachedBuiltinToolsTokens = estimateJsonTokens(createBuiltinToolRegistry().list())
+  }
+  return cachedBuiltinToolsTokens
+}
+
+/**
+ * 在无头 Node 评测中，将内置工具发出的相对 `/api/*` 请求透明重写到本地代理 origin，
+ * 避免 Node fetch 报 `Failed to parse URL`，并在回调结束或异常时保证恢复原 `globalThis.fetch`。
+ */
+export async function withRelativeApiFetchOrigin<T>(
+  proxyOrigin: string | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  const normalizedOrigin = proxyOrigin?.trim().replace(/\/+$/u, '')
+  if (normalizedOrigin === undefined || normalizedOrigin === '') {
+    return run()
+  }
+  const originalFetch = globalThis.fetch
+  const wrappedFetch: typeof fetch = (input, init) => {
+    if (typeof input === 'string' && input.startsWith('/') && !input.startsWith('//')) {
+      return originalFetch(`${normalizedOrigin}${input}`, init)
+    }
+    return originalFetch(input, init)
+  }
+  globalThis.fetch = wrappedFetch
+  try {
+    return await run()
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+}
+
+/**
+ * 为真实在线 provider 计算小窗口压测用例的最小可行 contextWindow 下限：
+ * Mock 模式不计工具 Schema 体积，保持原 override 不变；
+ * 真实模式会计入系统提示词与 16 个内置工具 Schema 固定开销，防止第 0 步直接超预算崩溃，
+ * 同时保留紧凑窗口以真实触发大画布上下文裁剪与长历史压缩。
+ */
+export function resolveEvalContextWindow(options: {
+  readonly override?: number
+  readonly isRealProvider: boolean
+  readonly store: CanvasStore
+  readonly localActorId?: string
+  readonly peerNames?: Readonly<Record<string, string>>
+}): number | undefined {
+  const { override, isRealProvider, store, localActorId, peerNames } = options
+  if (override === undefined) return undefined
+  if (!isRealProvider) return override
+  const tightSnapshot = createContextSnapshot(store, {
+    ...resolveCanvasContextBudget(override),
+    ...(localActorId !== undefined ? { localActorIds: localActorId } : {}),
+    ...(peerNames !== undefined ? { peerNames } : {}),
+  })
+  const fixedTokens = estimateTokens(tightSnapshot.text) + getBuiltinToolsTokens()
+  const minWindow = fixedTokens + DEFAULT_EVAL_OUTPUT_TOKENS + REAL_PROVIDER_TURN_RESERVE_TOKENS
+  return Math.max(override, minWindow)
+}
+
 export async function runSingleTrial(
   caseSpec: EvalCaseSpec,
   config: EvalRunnerConfig,
@@ -107,15 +176,20 @@ export async function runSingleTrial(
     prefillHistory.push({ role: 'assistant', content: pair.assistant })
   }
 
+  const localActorId = caseSpec.setup.localActorId ?? 'eval-local-user'
+  const effectiveContextWindow = resolveEvalContextWindow({
+    override: caseSpec.setup.contextWindowOverride,
+    isRealProvider: config.runtimeProvider !== undefined,
+    store,
+    localActorId,
+    peerNames: caseSpec.setup.peerNames,
+  })
   const runtimeConfig: RuntimeConfig = {
     ...config.runtimeConfig,
-    ...(caseSpec.setup.contextWindowOverride !== undefined
-      ? { contextWindow: caseSpec.setup.contextWindowOverride }
-      : {}),
+    ...(effectiveContextWindow !== undefined ? { contextWindow: effectiveContextWindow } : {}),
   }
 
   let activeMentionedIds: readonly string[] = []
-  const localActorId = caseSpec.setup.localActorId ?? 'eval-local-user'
   const { panelDeps } = createAppAssembly(store, {
     ...(config.runtimeProvider !== undefined ? { runtimeProvider: config.runtimeProvider } : {}),
     runtimeConfig,

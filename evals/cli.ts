@@ -14,7 +14,12 @@ import { createAgenticServer } from '../src/server/index'
 import { GOLDEN_EVAL_CASES, loadRegressionEvalCases } from './cases'
 import type { SemanticJudgeFn } from './graders'
 import { synthesizePerturbedSuite } from './perturb'
-import { buildProviderFromOptions, renderEvalReportMarkdown, runEvalSuite } from './runner'
+import {
+  buildProviderFromOptions,
+  renderEvalReportMarkdown,
+  runEvalSuite,
+  withRelativeApiFetchOrigin,
+} from './runner'
 import type { EvalCaseSpec, EvalSuiteReport } from './types'
 
 type EvalProviderChoice = 'mock' | 'openai-compatible' | 'anthropic'
@@ -167,12 +172,16 @@ function createSemanticJudge(
     }
   }
 
-  return async ({ rubric, promptSummary, finalResponseText, healthSummary }) => {
+  return async ({ rubric, promptSummary, finalResponseText, healthSummary, canvasEvidence }) => {
     const judgePrompt = [
       '你是 Agent 工作流质量评审员。请严格按 Rubric 对以下智能画布执行结果打分（0=未完成/违规，1=部分完成，2=完全符合）。',
+      '注意：系统改动回执默认隐藏内部元素 ID 而展示中文名称，请结合下方画布元素 ID 对照表与实际画布变更事实综合判定，不要仅因回复未出现内部 ID 就判违规。',
       `任务序列：${promptSummary}`,
       `评分标准 (Rubric)：${rubric}`,
       `终态规则健康摘要：${healthSummary}`,
+      ...(canvasEvidence !== undefined && canvasEvidence !== ''
+        ? [`画布与工具事实证据：\n${canvasEvidence}`]
+        : []),
       `Agent 最终回复：${finalResponseText}`,
       '只输出一行 JSON：{"score": 0 | 1 | 2, "rationale": "一句中文理由"}',
     ].join('\n')
@@ -291,16 +300,18 @@ async function main(): Promise<void> {
       ? createSemanticJudge(args.provider, modelLabel, proxyOrigin)
       : undefined
 
-    const report = await runEvalSuite(selectedCases, {
-      providerLabel: args.provider,
-      modelLabel,
-      runtimeProvider,
-      runtimeConfig: {
-        model: modelLabel,
-      },
-      trialsPerCase,
-      judgeFn,
-    })
+    const report = await withRelativeApiFetchOrigin(proxyOrigin, () =>
+      runEvalSuite(selectedCases, {
+        providerLabel: args.provider,
+        modelLabel,
+        runtimeProvider,
+        runtimeConfig: {
+          model: modelLabel,
+        },
+        trialsPerCase,
+        judgeFn,
+      }),
+    )
 
     const markdown = renderEvalReportMarkdown(report)
     writeFileEnsuringDir(args.outPath, markdown)
