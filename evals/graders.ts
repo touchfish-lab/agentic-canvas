@@ -9,19 +9,10 @@
 import { checkStructureInvariants } from '../src/canvas/invariants'
 import type { CanvasDocument, CanvasElement } from '../src/shared/element'
 import type { AttributedTransaction } from '../src/shared/transaction'
+import { isReadOnlyToolName } from '../src/tools/read-only'
 import { inspectCanvasDocument } from '../src/tools/insights/rule-engine'
 import { classifyTrialFailure } from './taxonomy'
 import type { EvalCaseSpec, TrialGradeResult, TrialTrajectory } from './types'
-
-const READ_ONLY_TOOLS = new Set([
-  'inspect_canvas',
-  'search_elements',
-  'summarize_canvas_history',
-  'web_search',
-  'research_web',
-  'research_brief',
-  'analyze_reference',
-])
 
 export type SemanticJudgeFn = (input: {
   readonly rubric: string
@@ -215,8 +206,8 @@ export async function gradeTrial(input: {
             later.turnIndex === step.turnIndex &&
             later.result.ok &&
             (later.call.toolName === step.call.toolName ||
-              (!READ_ONLY_TOOLS.has(step.call.toolName) &&
-                !READ_ONLY_TOOLS.has(later.call.toolName))),
+              (!isReadOnlyToolName(step.call.toolName) &&
+                !isReadOnlyToolName(later.call.toolName))),
         )
       if (recoveredLater) failedThenRecoveredCount += 1
       else if (!isAllowedUnresolvedToolError(step, exp.allowedUnresolvedToolErrors)) {

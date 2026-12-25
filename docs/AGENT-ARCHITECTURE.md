@@ -36,7 +36,7 @@ flowchart LR
 
 [注册表](../src/tools/registry.ts)按工具名查定义、校验输入、调用处理器。写入通过组装层适配到 [CanvasStoreImpl](../src/canvas/store.ts)。事务记录来源、操作者、轮次和操作，并受[结构不变量](../src/canvas/invariants.ts)约束。手工编辑、Agent 和协作端更新都有可追踪的来源。渲染器订阅画布状态，模型无需直接访问 DOM。
 
-[范围检查](../src/agent/quality/edit-scope.ts)和[改动回执](../src/agent/quality/edit-receipt.ts)把目标、工具结果和实际变化联系起来。前述改名例子需要同一个 ID 的文字变化，新增同名副本无法证明原件已更新。详见[工具协议与安全边界](TOOLS-AND-SAFETY.md)。
+[范围检查](../src/agent/quality/edit-scope.ts)和[改动回执](../src/agent/quality/edit-receipt.ts)将聊天正文与真实画布事实彻底解耦：聊天气泡始终实时流式保留模型原文，改动回执卡片严格基于 `CanvasStore` 同步提交的归因事务与文档差异生成；需要事前禁止改图时，可在输入控制栏切换至显式 **Ask 只读** 权限模式，从协议层物理裁剪写工具并在写路径拦截。详见[工具协议与安全边界](TOOLS-AND-SAFETY.md)。
 
 ## 4. 撤回与恢复
 

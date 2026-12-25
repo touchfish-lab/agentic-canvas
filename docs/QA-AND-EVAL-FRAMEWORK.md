@@ -20,7 +20,7 @@ Linux 缺系统依赖时可用 `npx playwright install --with-deps chromium`。`
 | 4 | `npm run eval:mock` | [无头运行器](../evals/runner.ts)执行 35 道确定性题目，结合[评分器](../evals/graders.ts)检查工具和终态 |
 | 5 | `npm run build`、`npm run build:server` | 分别产出 `dist/` 和 `build/server/` |
 | 6 | `npm run test:matrix` | 检查[功能矩阵](../e2e/helpers/feature-matrix.ts)中 70 项的用例标记。它只核对映射，实际执行看第 8 步 |
-| 7 | `npm run test:receipts` | 用[归档样本](../openspec/changes/archive/2026-12-19-verify-canvas-edit-receipts/)检查回执事实与断网 Chromium 回放。需要两端构建及浏览器 |
+| 7 | `npm run test:receipts` | 运行[回执与只读权限复验脚本](../scripts/check-receipts.mjs)，核对解耦后的真实事务事实回执、归档样本回放与 Ask 只读物理隔离 |
 | 8 | `npx playwright test` | 实际运行[浏览器用例](../e2e/specs/)。单独复跑可用 `npm run test:e2e`，会重新构建 |
 
 [Playwright 配置](../playwright.config.ts)默认使用 4173 端口、内存数据库和独立配置路径，端口占用时可设置 `E2E_PORT`。失败时先查看对应测试标题与 trace，再用 `npx playwright show-report` 查看最近一次报告。

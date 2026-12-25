@@ -22,6 +22,7 @@ import type {
 import { boundingBoxCenter, computeBoundingBox, findNearestElement } from '../../shared/geometry'
 import type { CanvasStoreSnapshot } from '../../shared/store'
 import type { ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import { isReadOnlyToolName } from '../../tools/read-only'
 import type { InspectCanvasOutput } from '../../tools/builtin/inspect-canvas'
 import { instructionWithoutReference } from '../referenceAttachment'
 import {
@@ -44,6 +45,8 @@ export interface SmartMockPlannerDeps {
   readonly getSnapshot: () => CanvasStoreSnapshot
   /** 当前回合用户通过 @ 显式提及的元素 ID 列表 */
   readonly getMentionedIds?: (episode: string) => readonly string[] | undefined
+  /** Ask 只读权限模式：禁止 Mock 规划器触发任何画布写入工具 */
+  readonly readOnly?: boolean
 }
 
 type SceneTemplateChoice = 'mindmap' | 'product-mindmap' | 'comparison-table' | 'timeline'
@@ -679,804 +682,842 @@ function planHierarchyRepairs(
 /** 创建离线智能动态规划器，注入 createMockRuntimeProvider({ planTurn }) 使用。 */
 export function createSmartMockPlanner(deps: SmartMockPlannerDeps): MockTurnPlanner {
   return async function* smartMockPlan(
-    ctx: MockTurnPlanContext,
+    rawCtx: MockTurnPlanContext,
   ): AsyncGenerator<MockDynamicStep, void, void> {
-    const original = instructionWithoutReference(ctx.input.message)
-    if (!original && ctx.input.message.trim()) {
-      yield {
-        kind: 'say',
-        text: '离线演示不会解析附件内容。请补充画布操作指令，或切换到已配置的模型分析文件。',
-      }
-      return
-    }
-    // 剥离 composePromptWithContext 自动拼接的「针对元素 …：」前缀，避免元素可读名（如「左上角的连线」）
-    // 命中连线/排布/只读问答等意图正则而误判用户真实指令
-    // 标题「风险：待确认」内部也有冒号，仅引号外的冒号结束提及前缀。
-    const instruction = original.replace(/^针对元素(?:[^「：:\r\n]|「[^」\r\n]*」)+[：:]\s*/u, '')
-    // 只拆分有明确动作的独立后句。保留未拆分的原始提及范围，避免把后句当成失效提及。
-    const negativeDrawing =
-      /^(?:请|麻烦|能否|能不能|可以|能)?\s*(?:帮我|给我|为我)?\s*(?:暂时|先)?(?:不要|不必|不需要|暂不|无需|别|禁止)\s*(?:帮我|给我|为我)?(?:生成|创建|绘制|制作|新建|画(?!布)|做(?!什么))[^，,；;。]*(?:时间线|路线图)/u.exec(
-        instruction,
-      )
-    const next =
-      negativeDrawing &&
-      /^[，,；;。]\s*((?:请|麻烦)?(?:帮我)?(?:删除|移除|整理|搜索|查找|解释|介绍).+)$/u.exec(
-        instruction.slice(negativeDrawing[0].length).trim(),
-      )?.[1]
-    if (negativeDrawing && !next) {
-      yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
-      return
-    }
-    const message = next || original
-    const intentMessage = next || instruction
-    let callSeq = 0
-    const nextCall = (toolName: string, input: Readonly<Record<string, unknown>>): ToolCall => {
-      callSeq += 1
-      const prefix = ctx.episode.slice(0, 8) || 'mock'
-      return { callId: `mock-${prefix}-${callSeq}`, toolName, input }
-    }
-
-    // 仅识别明确的流程图指令与箭头分隔的步骤，不猜测未给出的条件。
-    const chain =
-      /^(?:请)?(?:画|生成|绘制)?(?:一个|一张)?(纵向|横向|竖向)?流程图[：:]\s*(.+)$/u.exec(
-        intentMessage,
-      )
-    const stepsInOrder = chain?.[2]?.split(/→|->/u).map((step) => step.trim())
-    // 流程图的步骤名称不参与删除意图判断。遇到无法确定范围的请求，先于其他写入分支返回。
-    const validChain = stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)
-    const domainRequest = matchDomainRequest(intentMessage)
-    const readOnly = domainRequest?.action === 'search' || domainRequest?.action === 'read'
-    const deletion = validChain || readOnly ? undefined : parseDeletionRequest(intentMessage)
-    if (deletion === 'unclear') {
-      yield {
-        kind: 'say',
-        text: '无法确定要删除哪些连线，画布没有改动。请选中目标后发送「删除选中的连线」，或明确发送「清空连线」。',
-      }
-      return
-    }
-    const mentionedIds = (deps.getMentionedIds?.(ctx.episode) ?? []).filter(
-      (id) => typeof id === 'string' && id.trim() !== '',
-    )
-
-    async function deleteReply(request: DeletionRequest): Promise<string> {
-      const snapshot = deps.getSnapshot()
-      const { elements } = snapshot.document
-      // 先固定范围再过滤类型。提及失效或选区中没有连线时不能回退全图。
-      const hasMention = mentionedIds.length > 0 || original !== instruction
-      const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
-      const wholeCanvas = !hasMention && scopedIds.length === 0 && request.scope === 'all'
-      const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
-      if (
-        request.subject !== undefined &&
-        !allowsContextDeletion(
-          request.subject,
-          candidates.map((id) => elements[id]),
-        )
-      ) {
-        return '无法确定删除范围，画布没有改动。请选中或 @ 提及目标后发送「删除选中的元素」或「删除选中的连线」。'
-      }
-      const deleteIds = candidates.filter((id) =>
-        matchesDeletionTarget(request, elements[id], wholeCanvas, elements),
-      )
-      if (deleteIds.length === 0) {
-        if (request.target === 'nodes' || request.target === 'shapes') {
-          const name = request.target === 'nodes' ? '节点' : '图形'
-          return `当前范围内没有可单独删除的${name}，画布没有改动。请选中或 @ 提及目标后再试。`
-        }
-        return request.target === 'connectors'
-          ? '当前范围内没有可单独删除的连线。请选中或 @ 提及目标连线，或明确发送「清空连线」。'
-          : '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。'
-      }
-      const removedNames = elementNames(snapshot.document, deleteIds)
-      const result = await ctx.callTool(nextCall('delete_elements', { elementIds: deleteIds }))
-      if (!result.ok) return `删除未执行：${result.message}`
-      const followUp = request.pendingLinks
-        ? '。本轮未执行补线，请选中需连接的节点后发送「补齐连线」。'
-        : ''
-      return `${result.summary ?? `已删除 ${deleteIds.length} 个元素`}。移除元素：${removedNames}${followUp}`
-    }
-
-    // 明确删除按剥离了提及名称的指令处理，元素名称中的「体检」「汇报」不能劫持这一轮。
-    if (deletion) {
-      yield { kind: 'say', text: await deleteReply(deletion) }
-      return
-    }
-    if (validChain) {
-      const nodes = stepsInOrder.map((text, index) => ({
-        tempId: `tmp-step-${index}`,
-        kind: 'shape',
-        text,
-        flowRole: index === 0 ? 'start' : index === stepsInOrder.length - 1 ? 'end' : 'process',
-      }))
-      const edges = nodes.slice(1).map((node, index) => ({
-        tempId: `tmp-edge-${index}`,
-        kind: 'connector',
-        fromTempId: nodes[index]!.tempId,
-        toTempId: node.tempId,
-      }))
-      const result = await ctx.callTool(
-        nextCall('create_elements', {
-          layout: chain?.[1] === '纵向' || chain?.[1] === '竖向' ? 'layered-tb' : 'layered-lr',
-          // 先发边再发目标节点，目标闭合时已有入边，避免孤立节点先挤到首列再跳走。
-          elements: nodes.flatMap((node, index) =>
-            index === 0 ? [node] : [edges[index - 1]!, node],
-          ),
-        }),
-      )
-      yield {
-        kind: 'say',
-        text: result.ok
-          ? `已按箭头顺序连接 ${nodes.length} 个步骤。`
-          : `创建未成功：${result.message}`,
-      }
-      return
-    }
-    /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
-    const namesOf = (ids: readonly string[], limit = 6): string =>
-      elementNames(deps.getSnapshot().document, ids, limit)
-
-    const searchReply = async (query: string) => {
-      const result = await ctx.callTool(nextCall('search_elements', { query, limit: 8 }))
-      if (!result.ok) return `检索未完成：${result.message}`
-      // 检索结果按名称指代，不照搬含有元素 ID 的工具原文。
-      const refs = namesOf(result.affectedIds)
-      return refs === ''
-        ? `没有找到与「${query}」匹配的元素。`
-        : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`
-    }
-    if (domainRequest?.action === 'skip') {
-      yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
-      return
-    }
-    if (domainRequest?.action === 'search') {
-      yield { kind: 'say', text: `在当前画布中${await searchReply(domainRequest.query)}` }
-      return
-    }
-    if (domainRequest?.action === 'create') {
-      const domain = domainRequest.layout
-      const labels =
-        domain === 'bracket'
-          ? [
-              ...Array.from({ length: 8 }, (_, i) => '参赛席位 ' + (i + 1)),
-              ...Array.from({ length: 4 }, (_, i) => '八强赛 ' + (i + 1)),
-              '半决赛 A',
-              '半决赛 B',
-              '决赛',
-            ]
-          : domain === 'roadmap'
-            ? [
-                '第 1–3 周 · 需求验证',
-                '第 4–6 周 · 原型验证',
-                '第 7–9 周 · 小范围试点',
-                '第 10–12 周 · 上线复盘',
-              ]
-            : [
-                '用户行为',
-                '了解产品',
-                '创建账号',
-                '首次操作',
-                '完成目标',
-                '再次使用',
-                '前台触点',
-                '介绍页',
-                '注册页',
-                '引导提示',
-                '结果页',
-                '消息中心',
-                '后台支持',
-                '渠道统计',
-                '身份认证',
-                '示例数据',
-                '任务记录',
-                '回访服务',
-              ]
-      const notes =
-        domain === 'bracket'
-          ? ['八强赛  /  半决赛  /  决赛 · 对阵示例，席位待确认']
-          : domain === 'roadmap'
-            ? ['交付 · 用户访谈报告', '风险 · 范围变更', '交付 · 试点数据', '风险 · 上线回滚']
-            : ['发现', '注册', '体验', '转化', '留存']
-      const elements = [
-        ...notes.map((text, i) => ({ kind: 'text', tempId: 'tmp-header-' + i, text })),
-        ...labels.map((text, i) => ({ kind: 'shape', tempId: 'tmp-card-' + i, text })),
-      ]
-      const result = await ctx.callTool(nextCall('create_elements', { layout: domain, elements }))
-      yield {
-        kind: 'say',
-        text: result.ok ? '已创建可编辑的离线示例，内容为演示占位。' : result.message,
-      }
-      return
-    }
-    // 仅提到路线图时，不能回落到通用时间线并写入额外场景。
-    const sceneTemplate = domainRequest ? undefined : detectSceneTemplate(intentMessage)
-    const readDomain = domainRequest?.action === 'read'
-
-    // 0. 就地微调快捷项（选中工具条的三个快捷项）：离线演示下各有确定的效果，或如实说明做不到
-    const quickAction = matchInlineQuickAction(message)
-    if (quickAction !== undefined) {
-      const { document, selectedIds } = deps.getSnapshot()
-      const targets = selectedIds
-        .map((id) => document.elements[id])
-        .filter(
-          (item): item is CanvasElement =>
-            item !== undefined &&
-            item.type !== 'connector' &&
-            item.type !== 'scene' &&
-            item.sceneId === undefined,
-        )
-      if (targets.length === 0) {
-        yield { kind: 'say', text: '请先选中要微调的元素。' }
-        return
-      }
-      const targetIds = targets.map((item) => item.id)
-
-      if (quickAction.id === 'extend-related') {
+    let blockedWriteInAskMode = false
+    const ctx: MockTurnPlanContext =
+      deps.readOnly === true
+        ? {
+            ...rawCtx,
+            callTool: async (call) => {
+              if (!isReadOnlyToolName(call.toolName)) {
+                blockedWriteInAskMode = true
+                return {
+                  ok: false,
+                  toolName: call.toolName,
+                  callId: call.callId,
+                  code: 'invalid_params',
+                  message: '当前为 Ask 只读模式，已禁止修改画布。',
+                }
+              }
+              return rawCtx.callTool(call)
+            },
+          }
+        : rawCtx
+    const runPlan = async function* (): AsyncGenerator<MockDynamicStep, void, void> {
+      const original = instructionWithoutReference(ctx.input.message)
+      if (!original && ctx.input.message.trim()) {
         yield {
           kind: 'say',
-          text: `「${quickAction.label}」要先理解所选元素的内容才能想出相关的节点，离线演示做不到，画布没有改动。${MOCK_SWITCH_HINT}。`,
+          text: '离线演示不会解析附件内容。请补充画布操作指令，或切换到已配置的模型分析文件。',
+        }
+        return
+      }
+      // 剥离 composePromptWithContext 自动拼接的「针对元素 …：」前缀，避免元素可读名（如「左上角的连线」）
+      // 命中连线/排布/只读问答等意图正则而误判用户真实指令
+      // 标题「风险：待确认」内部也有冒号，仅引号外的冒号结束提及前缀。
+      const instruction = original.replace(/^针对元素(?:[^「：:\r\n]|「[^」\r\n]*」)+[：:]\s*/u, '')
+      // 只拆分有明确动作的独立后句。保留未拆分的原始提及范围，避免把后句当成失效提及。
+      const negativeDrawing =
+        /^(?:请|麻烦|能否|能不能|可以|能)?\s*(?:帮我|给我|为我)?\s*(?:暂时|先)?(?:不要|不必|不需要|暂不|无需|别|禁止)\s*(?:帮我|给我|为我)?(?:生成|创建|绘制|制作|新建|画(?!布)|做(?!什么))[^，,；;。]*(?:时间线|路线图)/u.exec(
+          instruction,
+        )
+      const next =
+        negativeDrawing &&
+        /^[，,；;。]\s*((?:请|麻烦)?(?:帮我)?(?:删除|移除|整理|搜索|查找|解释|介绍).+)$/u.exec(
+          instruction.slice(negativeDrawing[0].length).trim(),
+        )?.[1]
+      if (negativeDrawing && !next) {
+        yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
+        return
+      }
+      const message = next || original
+      const intentMessage = next || instruction
+      let callSeq = 0
+      const nextCall = (toolName: string, input: Readonly<Record<string, unknown>>): ToolCall => {
+        callSeq += 1
+        const prefix = ctx.episode.slice(0, 8) || 'mock'
+        return { callId: `mock-${prefix}-${callSeq}`, toolName, input }
+      }
+
+      // 仅识别明确的流程图指令与箭头分隔的步骤，不猜测未给出的条件。
+      const chain =
+        /^(?:请)?(?:画|生成|绘制)?(?:一个|一张)?(纵向|横向|竖向)?流程图[：:]\s*(.+)$/u.exec(
+          intentMessage,
+        )
+      const stepsInOrder = chain?.[2]?.split(/→|->/u).map((step) => step.trim())
+      // 流程图的步骤名称不参与删除意图判断。遇到无法确定范围的请求，先于其他写入分支返回。
+      const validChain = stepsInOrder && stepsInOrder.length >= 2 && stepsInOrder.every(Boolean)
+      const domainRequest = matchDomainRequest(intentMessage)
+      const readOnly = domainRequest?.action === 'search' || domainRequest?.action === 'read'
+      const deletion = validChain || readOnly ? undefined : parseDeletionRequest(intentMessage)
+      if (deletion === 'unclear') {
+        yield {
+          kind: 'say',
+          text: '无法确定要删除哪些连线，画布没有改动。请选中目标后发送「删除选中的连线」，或明确发送「清空连线」。',
+        }
+        return
+      }
+      const mentionedIds = (deps.getMentionedIds?.(ctx.episode) ?? []).filter(
+        (id) => typeof id === 'string' && id.trim() !== '',
+      )
+
+      async function deleteReply(request: DeletionRequest): Promise<string> {
+        const snapshot = deps.getSnapshot()
+        const { elements } = snapshot.document
+        // 先固定范围再过滤类型。提及失效或选区中没有连线时不能回退全图。
+        const hasMention = mentionedIds.length > 0 || original !== instruction
+        const scopedIds = hasMention ? mentionedIds : snapshot.selectedIds
+        const wholeCanvas = !hasMention && scopedIds.length === 0 && request.scope === 'all'
+        const candidates = wholeCanvas ? Object.keys(elements) : [...new Set(scopedIds)]
+        if (
+          request.subject !== undefined &&
+          !allowsContextDeletion(
+            request.subject,
+            candidates.map((id) => elements[id]),
+          )
+        ) {
+          return '无法确定删除范围，画布没有改动。请选中或 @ 提及目标后发送「删除选中的元素」或「删除选中的连线」。'
+        }
+        const deleteIds = candidates.filter((id) =>
+          matchesDeletionTarget(request, elements[id], wholeCanvas, elements),
+        )
+        if (deleteIds.length === 0) {
+          if (request.target === 'nodes' || request.target === 'shapes') {
+            const name = request.target === 'nodes' ? '节点' : '图形'
+            return `当前范围内没有可单独删除的${name}，画布没有改动。请选中或 @ 提及目标后再试。`
+          }
+          return request.target === 'connectors'
+            ? '当前范围内没有可单独删除的连线。请选中或 @ 提及目标连线，或明确发送「清空连线」。'
+            : '请先选中、@ 提及待删除元素，或明确说明「清空全部元素」。'
+        }
+        const removedNames = elementNames(snapshot.document, deleteIds)
+        const result = await ctx.callTool(nextCall('delete_elements', { elementIds: deleteIds }))
+        if (!result.ok) return `删除未执行：${result.message}`
+        const followUp = request.pendingLinks
+          ? '。本轮未执行补线，请选中需连接的节点后发送「补齐连线」。'
+          : ''
+        return `${result.summary ?? `已删除 ${deleteIds.length} 个元素`}。移除元素：${removedNames}${followUp}`
+      }
+
+      // 明确删除按剥离了提及名称的指令处理，元素名称中的「体检」「汇报」不能劫持这一轮。
+      if (deletion) {
+        yield { kind: 'say', text: await deleteReply(deletion) }
+        return
+      }
+      if (validChain) {
+        const nodes = stepsInOrder.map((text, index) => ({
+          tempId: `tmp-step-${index}`,
+          kind: 'shape',
+          text,
+          flowRole: index === 0 ? 'start' : index === stepsInOrder.length - 1 ? 'end' : 'process',
+        }))
+        const edges = nodes.slice(1).map((node, index) => ({
+          tempId: `tmp-edge-${index}`,
+          kind: 'connector',
+          fromTempId: nodes[index]!.tempId,
+          toTempId: node.tempId,
+        }))
+        const result = await ctx.callTool(
+          nextCall('create_elements', {
+            layout: chain?.[1] === '纵向' || chain?.[1] === '竖向' ? 'layered-tb' : 'layered-lr',
+            // 先发边再发目标节点，目标闭合时已有入边，避免孤立节点先挤到首列再跳走。
+            elements: nodes.flatMap((node, index) =>
+              index === 0 ? [node] : [edges[index - 1]!, node],
+            ),
+          }),
+        )
+        yield {
+          kind: 'say',
+          text: result.ok
+            ? `已按箭头顺序连接 ${nodes.length} 个步骤。`
+            : `创建未成功：${result.message}`,
+        }
+        return
+      }
+      /** 一批元素的用户可读名称，拼成一句话；回复里一律用它指代元素，不输出元素 ID */
+      const namesOf = (ids: readonly string[], limit = 6): string =>
+        elementNames(deps.getSnapshot().document, ids, limit)
+
+      const searchReply = async (query: string) => {
+        const result = await ctx.callTool(nextCall('search_elements', { query, limit: 8 }))
+        if (!result.ok) return `检索未完成：${result.message}`
+        // 检索结果按名称指代，不照搬含有元素 ID 的工具原文。
+        const refs = namesOf(result.affectedIds)
+        return refs === ''
+          ? `没有找到与「${query}」匹配的元素。`
+          : `找到 ${result.affectedIds.length} 个匹配「${query}」的元素：${refs}。可在执行记录中点击名称定位到画布。`
+      }
+      if (domainRequest?.action === 'skip') {
+        yield { kind: 'say', text: '没有生成示例，画布保持不变。' }
+        return
+      }
+      if (domainRequest?.action === 'search') {
+        yield { kind: 'say', text: `在当前画布中${await searchReply(domainRequest.query)}` }
+        return
+      }
+      if (domainRequest?.action === 'create') {
+        const domain = domainRequest.layout
+        const labels =
+          domain === 'bracket'
+            ? [
+                ...Array.from({ length: 8 }, (_, i) => '参赛席位 ' + (i + 1)),
+                ...Array.from({ length: 4 }, (_, i) => '八强赛 ' + (i + 1)),
+                '半决赛 A',
+                '半决赛 B',
+                '决赛',
+              ]
+            : domain === 'roadmap'
+              ? [
+                  '第 1–3 周 · 需求验证',
+                  '第 4–6 周 · 原型验证',
+                  '第 7–9 周 · 小范围试点',
+                  '第 10–12 周 · 上线复盘',
+                ]
+              : [
+                  '用户行为',
+                  '了解产品',
+                  '创建账号',
+                  '首次操作',
+                  '完成目标',
+                  '再次使用',
+                  '前台触点',
+                  '介绍页',
+                  '注册页',
+                  '引导提示',
+                  '结果页',
+                  '消息中心',
+                  '后台支持',
+                  '渠道统计',
+                  '身份认证',
+                  '示例数据',
+                  '任务记录',
+                  '回访服务',
+                ]
+        const notes =
+          domain === 'bracket'
+            ? ['八强赛  /  半决赛  /  决赛 · 对阵示例，席位待确认']
+            : domain === 'roadmap'
+              ? ['交付 · 用户访谈报告', '风险 · 范围变更', '交付 · 试点数据', '风险 · 上线回滚']
+              : ['发现', '注册', '体验', '转化', '留存']
+        const elements = [
+          ...notes.map((text, i) => ({ kind: 'text', tempId: 'tmp-header-' + i, text })),
+          ...labels.map((text, i) => ({ kind: 'shape', tempId: 'tmp-card-' + i, text })),
+        ]
+        const result = await ctx.callTool(nextCall('create_elements', { layout: domain, elements }))
+        yield {
+          kind: 'say',
+          text: result.ok ? '已创建可编辑的离线示例，内容为演示占位。' : result.message,
+        }
+        return
+      }
+      // 仅提到路线图时，不能回落到通用时间线并写入额外场景。
+      const sceneTemplate = domainRequest ? undefined : detectSceneTemplate(intentMessage)
+      const readDomain = domainRequest?.action === 'read'
+
+      // 0. 就地微调快捷项（选中工具条的三个快捷项）：离线演示下各有确定的效果，或如实说明做不到
+      const quickAction = matchInlineQuickAction(message)
+      if (quickAction !== undefined) {
+        const { document, selectedIds } = deps.getSnapshot()
+        const targets = selectedIds
+          .map((id) => document.elements[id])
+          .filter(
+            (item): item is CanvasElement =>
+              item !== undefined &&
+              item.type !== 'connector' &&
+              item.type !== 'scene' &&
+              item.sceneId === undefined,
+          )
+        if (targets.length === 0) {
+          yield { kind: 'say', text: '请先选中要微调的元素。' }
+          return
+        }
+        const targetIds = targets.map((item) => item.id)
+
+        if (quickAction.id === 'extend-related') {
+          yield {
+            kind: 'say',
+            text: `「${quickAction.label}」要先理解所选元素的内容才能想出相关的节点，离线演示做不到，画布没有改动。${MOCK_SWITCH_HINT}。`,
+          }
+          return
+        }
+
+        const updates =
+          quickAction.id === 'condense-text' ? condenseUpdates(targets) : unifyUpdates(targets)
+        if (updates.length === 0) {
+          yield {
+            kind: 'say',
+            text:
+              quickAction.id === 'condense-text'
+                ? `离线演示的「精简文案」只会截短文字（保留第一句、不超过 ${CONDENSE_MAX_LENGTH} 字）；${namesOf(targetIds)} 没有可以再删减的文字，画布没有改动。要改写措辞或进一步压缩表达，${MOCK_SWITCH_HINT}。`
+                : `离线演示的「统一排版风格」只会套用固定规则：图形统一为第一个所选图形的尺寸与「${UNIFY_COLOR_PRESET.label}」配色，文本统一为 ${UNIFY_FONT_SIZE} 号字；${namesOf(targetIds)} 已经符合这套规则，画布没有改动。要调整间距与配色层次，${MOCK_SWITCH_HINT}。`,
+          }
+          return
+        }
+
+        const result = await ctx.callTool(nextCall('update_elements', { updates }))
+        yield {
+          kind: 'say',
+          text: !result.ok
+            ? `修改未成功：${result.message}`
+            : quickAction.id === 'condense-text'
+              ? `已精简 ${updates.length} 个元素的文字：${namesOf(updates.map((item) => item.elementId))}。离线演示只做了截短（保留第一句、不超过 ${CONDENSE_MAX_LENGTH} 字），没有改写措辞；需要真正的文案润色，${MOCK_SWITCH_HINT}。`
+              : `已统一 ${updates.length} 个元素的排版风格：${namesOf(updates.map((item) => item.elementId))}。离线演示只套用了固定规则（图形统一为第一个所选图形的尺寸与「${UNIFY_COLOR_PRESET.label}」配色，文本统一为 ${UNIFY_FONT_SIZE} 号字），没有调整间距与层次；需要更细的排版设计，${MOCK_SWITCH_HINT}。`,
         }
         return
       }
 
-      const updates =
-        quickAction.id === 'condense-text' ? condenseUpdates(targets) : unifyUpdates(targets)
-      if (updates.length === 0) {
+      // 1. 版本总结、多人归因与汇报文案（避免拦截「历史时间线」创作请求）
+      const asksHistorySummary =
+        /总结|汇报|谁改|归因|变更|改动|进版|(?:版本|修改|编辑)历史/.test(intentMessage) &&
+        sceneTemplate === undefined
+      if (asksHistorySummary) {
+        const result = await ctx.callTool(
+          nextCall('summarize_canvas_history', { focus: summarizeHistoryFocus(intentMessage) }),
+        )
+        if (!result.ok) {
+          yield { kind: 'say', text: `历史总结调用未成功：${result.message}` }
+          return
+        }
+        const refText = namesOf(result.affectedIds)
         yield {
           kind: 'say',
           text:
-            quickAction.id === 'condense-text'
-              ? `离线演示的「精简文案」只会截短文字（保留第一句、不超过 ${CONDENSE_MAX_LENGTH} 字）；${namesOf(targetIds)} 没有可以再删减的文字，画布没有改动。要改写措辞或进一步压缩表达，${MOCK_SWITCH_HINT}。`
-              : `离线演示的「统一排版风格」只会套用固定规则：图形统一为第一个所选图形的尺寸与「${UNIFY_COLOR_PRESET.label}」配色，文本统一为 ${UNIFY_FONT_SIZE} 号字；${namesOf(targetIds)} 已经符合这套规则，画布没有改动。要调整间距与配色层次，${MOCK_SWITCH_HINT}。`,
+            refText === ''
+              ? (result.summary ?? '已完成画布历史总结。')
+              : `${result.summary ?? '已完成画布历史总结。'}\n\n涉及存活元素：${refText}`,
         }
         return
       }
 
-      const result = await ctx.callTool(nextCall('update_elements', { updates }))
-      yield {
-        kind: 'say',
-        text: !result.ok
-          ? `修改未成功：${result.message}`
-          : quickAction.id === 'condense-text'
-            ? `已精简 ${updates.length} 个元素的文字：${namesOf(updates.map((item) => item.elementId))}。离线演示只做了截短（保留第一句、不超过 ${CONDENSE_MAX_LENGTH} 字），没有改写措辞；需要真正的文案润色，${MOCK_SWITCH_HINT}。`
-            : `已统一 ${updates.length} 个元素的排版风格：${namesOf(updates.map((item) => item.elementId))}。离线演示只套用了固定规则（图形统一为第一个所选图形的尺寸与「${UNIFY_COLOR_PRESET.label}」配色，文本统一为 ${UNIFY_FONT_SIZE} 号字），没有调整间距与层次；需要更细的排版设计，${MOCK_SWITCH_HINT}。`,
-      }
-      return
-    }
+      // 2. 结构体检与可选一键修复（兼容单源规则引擎五类建议提示词，不劫持普通连线/排布选区指令）
+      const isRuleSuggestion = RULE_ENGINE_SUGGESTION_RE.test(intentMessage)
+      if (
+        !readDomain &&
+        (isRuleSuggestion ||
+          /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
+            intentMessage,
+          ))
+      ) {
+        const inspectResult = await ctx.callTool(nextCall('inspect_canvas', {}))
+        if (!inspectResult.ok) {
+          yield { kind: 'say', text: `画布体检失败：${inspectResult.message}` }
+          return
+        }
 
-    // 1. 版本总结、多人归因与汇报文案（避免拦截「历史时间线」创作请求）
-    const asksHistorySummary =
-      /总结|汇报|谁改|归因|变更|改动|进版|(?:版本|修改|编辑)历史/.test(intentMessage) &&
-      sceneTemplate === undefined
-    if (asksHistorySummary) {
+        const wantsAutoFix =
+          isRuleSuggestion ||
+          /修复|解决|补充连线|补线|拉开间距|重新规划|重新梳理|重新计算|补充清晰|补充明确|具体区分名称|清理重复|补齐/.test(
+            intentMessage,
+          )
+        if (!wantsAutoFix) {
+          const report = inspectResult.output as InspectCanvasOutput | undefined
+          const refText = namesOf(inspectResult.affectedIds)
+          // 体检结果原文按「[类别] …（建议工具：…；元素：ID）」逐条列出，回复里改用体检摘要与逐条的问题明细
+          const findingLines = (report?.findings ?? []).map((finding) => `- ${finding.detail}`)
+          yield {
+            kind: 'say',
+            text:
+              refText === '' || report === undefined || findingLines.length === 0
+                ? (report?.summary ?? '画布结构状态良好。')
+                : `${report.summary}\n${findingLines.join('\n')}\n\n可在执行记录中点击定位问题元素：${refText}`,
+          }
+          return
+        }
+
+        const fromCapsule = intentMessage === CAPSULE_REPAIR_PROMPT
+        const overlapOnly = intentMessage === CAPSULE_OVERLAP_PROMPT
+        if (!mentionedIds.length && (fromCapsule || overlapOnly || original !== instruction)) {
+          yield { kind: 'say', text: '未找到提及的元素，请重新选择要修复的节点。' }
+          return
+        }
+        const report = inspectResult.output as InspectCanvasOutput | undefined
+        // 单项修复不能顺带补线或移动未选中的其他流程。
+        const scoped = new Set(mentionedIds)
+        const crossing = report?.findings.find(
+          (f) => f.crossings?.length && intentMessage === f.suggestion,
+        )
+        const findings = (report?.findings ?? []).filter((finding) => {
+          if (
+            scoped.size &&
+            !(finding.repairElementIds ?? finding.elementIds).some((id) => scoped.has(id))
+          )
+            return false
+          if (overlapOnly) return finding.kind === 'overlapping-elements'
+          return !crossing || finding === crossing
+        })
+        const findingKinds = new Set(findings.map((finding) => finding.kind))
+        const fixNotes: string[] = []
+        const fixedIds: string[] = []
+
+        if (findingKinds.has('isolated-node')) {
+          // 全图扫描会按 x 排序给每一对相邻自由图形补线;若直接全用,会把两个本来
+          // 各自连通的集群在交界处桥接起来。这里只保留至少一端是规则引擎判定为
+          // 孤立的图形,确保「孤立节点联通」不会改动既有拓扑。
+          const isolatedIds = new Set(
+            findings
+              .filter((finding) => finding.kind === 'isolated-node')
+              .flatMap((finding) => finding.elementIds)
+              .filter((id) => !scoped.size || scoped.has(id)),
+          )
+          const { pairs } = computeMissingConnections(deps.getSnapshot(), false)
+          const isolatedPairs = pairs.filter(
+            (pair) =>
+              (!scoped.size || (scoped.has(pair.fromId) && scoped.has(pair.toId))) &&
+              (isolatedIds.has(pair.fromId) || isolatedIds.has(pair.toId)),
+          )
+          const connections = fromCapsule
+            ? (attachIsolatedNodes(deps.getSnapshot(), isolatedIds) ?? isolatedPairs)
+            : isolatedPairs
+          if (connections.length > 0) {
+            const connectRes = await ctx.callTool(nextCall('connect_elements', { connections }))
+            if (connectRes.ok) {
+              fixNotes.push(`已补充 ${connections.length} 条流程连线`)
+              fixedIds.push(...connectRes.affectedIds)
+            }
+          }
+        }
+
+        let layoutNotes = ''
+        const hierarchy = findings.find((finding) => finding.kind === 'hierarchy-disorder')
+        let needsSpacing = findingKinds.has('overlapping-elements')
+        if (hierarchy) {
+          const { plans, pending, wholeFlowCycle } = planHierarchyRepairs(
+            deps.getSnapshot(),
+            hierarchy,
+            scoped,
+            fromCapsule,
+          )
+          // 网格会覆盖刚修好的流程。仅全图联通成环且还要处理孤立或重叠时沿用普通间距整理。
+          needsSpacing = wholeFlowCycle && (needsSpacing || findingKinds.has('isolated-node'))
+          for (const plan of plans) {
+            const arrangeRes = await ctx.callTool(nextCall('arrange_elements', plan))
+            if (!arrangeRes.ok) {
+              pending.add('部分布局无法自动整理，请核对连线方向与可用空间。')
+            } else if (arrangeRes.affectedIds.length > 0) {
+              fixNotes.push(`已按 ${plan.layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
+              fixedIds.push(...arrangeRes.affectedIds)
+            }
+          }
+          layoutNotes = [...pending].join('')
+        }
+
+        if (needsSpacing) {
+          // 未涉及布局告警的旁注保留原位，也不占用批量排版的名额。
+          const involved = new Set(
+            findings
+              .filter((f) => f.kind === 'overlapping-elements' || f.kind === 'hierarchy-disorder')
+              .flatMap((f) => f.repairElementIds ?? f.elementIds),
+          )
+          const targets = layoutCards(visibleFreeNodes(deps.getSnapshot())).filter(
+            (item) => involved.has(item.id) && (!scoped.size || scoped.has(item.id)),
+          )
+          const cards = fromCapsule
+            ? includeOverlappingCycles(deps.getSnapshot(), targets)
+            : targets
+          if (cards.length > MAX_ARRANGE_NODES) {
+            layoutNotes += '待整理节点超过排版上限（' + MAX_ARRANGE_NODES + ' 个），请分段整理。'
+          } else if (cards.length >= 2) {
+            const layout = cards.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, cards)
+            const ids = new Set(cards.map((n) => n.id))
+            const hasBranches =
+              layout === 'grid' &&
+              Object.values(deps.getSnapshot().document.elements).some(
+                (n) => n.type === 'connector' && n.text && ids.has(n.fromId) && ids.has(n.toId),
+              )
+            const arrangeRes = await ctx.callTool(
+              nextCall('arrange_elements', {
+                elementIds: [...ids],
+                layout,
+                // 带条件的分支要能放下四个汉字的标签，并在两侧留出净空。
+                gap: hasBranches ? 72 : 36,
+              }),
+            )
+            if (!arrangeRes.ok) {
+              layoutNotes += arrangeRes.message
+            } else if (arrangeRes.affectedIds.length > 0) {
+              fixNotes.push(`已按 ${layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
+              fixedIds.push(...arrangeRes.affectedIds)
+            }
+          }
+        }
+
+        if (findingKinds.has('unnamed-shape')) {
+          const emptyShapes = visibleFreeNodes(deps.getSnapshot()).filter(
+            (item): item is ShapeElement =>
+              item.type === 'shape' &&
+              item.text.trim() === '' &&
+              (!scoped.size || scoped.has(item.id)),
+          )
+          if (emptyShapes.length > 0) {
+            const updateRes = await ctx.callTool(
+              nextCall('update_elements', {
+                updates: emptyShapes.map((shape, idx) => ({
+                  elementId: shape.id,
+                  text: `功能节点 ${idx + 1}`,
+                })),
+              }),
+            )
+            if (updateRes.ok) {
+              fixNotes.push(`已为 ${emptyShapes.length} 个空白图形补充名称`)
+              fixedIds.push(...updateRes.affectedIds)
+            }
+          }
+        }
+
+        if (findingKinds.has('duplicate-content')) {
+          const freeItems = visibleFreeNodes(deps.getSnapshot())
+          const occupiedByType = new Map<string, Set<string>>()
+          const textBuckets = new Map<string, CanvasElement[]>()
+          for (const item of freeItems) {
+            if (item.type !== 'shape' && item.type !== 'text') continue
+            const normalized = item.text.trim()
+            if (normalized === '') continue
+            let occupied = occupiedByType.get(item.type)
+            if (occupied === undefined) {
+              occupied = new Set<string>()
+              occupiedByType.set(item.type, occupied)
+            }
+            occupied.add(normalized)
+            const bucketKey = `${item.type}:${normalized}`
+            const bucket = textBuckets.get(bucketKey)
+            if (bucket === undefined) textBuckets.set(bucketKey, [item])
+            else bucket.push(item)
+          }
+          const renameUpdates: Array<{ readonly elementId: string; readonly text: string }> = []
+          for (const group of textBuckets.values()) {
+            const first = group[0]
+            if (group.length < 2 || first === undefined) continue
+            if (first.type !== 'shape' && first.type !== 'text') continue
+            const baseText = first.text.trim()
+            const occupied = occupiedByType.get(first.type) ?? new Set<string>()
+            let branchIndex = 2
+            for (let idx = 1; idx < group.length; idx += 1) {
+              const target = group[idx]
+              if (target === undefined || (scoped.size && !scoped.has(target.id))) continue
+              let nextText = `${baseText}（分支 ${branchIndex}）`
+              while (occupied.has(nextText)) {
+                branchIndex += 1
+                nextText = `${baseText}（分支 ${branchIndex}）`
+              }
+              occupied.add(nextText)
+              branchIndex += 1
+              renameUpdates.push({
+                elementId: target.id,
+                text: nextText,
+              })
+            }
+          }
+          if (renameUpdates.length > 0) {
+            const dupRes = await ctx.callTool(
+              nextCall('update_elements', { updates: renameUpdates }),
+            )
+            if (dupRes.ok) {
+              fixNotes.push(`已为 ${renameUpdates.length} 个重复文案节点补充区分名称`)
+              fixedIds.push(...dupRes.affectedIds)
+            }
+          }
+        }
+
+        if (fixNotes.length === 0) {
+          yield {
+            kind: 'say',
+            text: (report?.summary ?? '画布暂无需自动修复的结构异常。') + layoutNotes,
+          }
+          return
+        }
+
+        const verifyResult = await ctx.callTool(nextCall('inspect_canvas', {}))
+        const after = verifyResult.ok
+          ? (verifyResult.output as InspectCanvasOutput | undefined)
+          : undefined
+        let verification = ''
+        if (after?.layoutWarnings?.length) verification = after.summary
+        else if (after?.score !== undefined) verification = `复检健康评分：${after.score} 分。`
+        verification += layoutNotes
+        const uniqueIds = [...new Set(fixedIds)]
+        yield {
+          kind: 'say',
+          text: `已完成体检并执行自动修复（${fixNotes.join('；')}）。${verification}\n\n受影响元素：${namesOf(uniqueIds)}`,
+        }
+        return
+      }
+
+      // 兼容旧的按选区删除，也只读剥离提及后的指令，不能再次把标题里的冒号当作分隔符。
+      const subject = contextDeletionSubject(intentMessage)
+      const isExplicitDeleteIntent = subject !== undefined
+
+      const hasExplicitToolIntent =
+        sceneTemplate !== undefined ||
+        isExplicitDeleteIntent ||
+        /(?:画|生成|创建|绘制|制作|新建).*?(?:示例|流程|架构|链路|拓扑|示意图|步骤图)/.test(
+          intentMessage,
+        ) ||
+        /连接|连线|串联|整理|排布|排列|对齐|网格|横向|纵向|搜索|查找|定位|找一下/.test(
+          intentMessage,
+        )
+
+      const hasPoliteActionPrefix =
+        /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:针对元素[^：:]+[：:])?\s*(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|批量)?(?:删除|移除|清除|清空|用\s*(?:arrange_elements|connect_elements))?/.test(
+          message,
+        ) &&
+        /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:针对元素[^：:]+[：:])?\s*(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|批量删除|删除|移除|清除|清空|用\s*(?:arrange_elements|connect_elements))/.test(
+          message,
+        )
+
+      const isExplicitReadOnlyInquiry =
+        !/搜索|查找|定位|找一下/.test(intentMessage) &&
+        !isExplicitDeleteIntent &&
+        (/解释|介绍|说明一下|讲一下|为什么|为何|画布有什么|有哪些元素|几个元素|什么元素/.test(
+          intentMessage,
+        ) ||
+          (!hasPoliteActionPrefix &&
+            /(?:怎么|如何|是否|有没有|吗[？?]?$|[？?]$)/.test(intentMessage)))
+
+      // 3. 画布现状与选区/@ 提及问答（显式只读提问优先，避免误触发写工具改写画布）
+      if (
+        readDomain ||
+        isExplicitReadOnlyInquiry ||
+        (!hasExplicitToolIntent && /当前画布|选中.*(内容|元素)|针对元素/.test(message))
+      ) {
+        const snapshot = deps.getSnapshot()
+        const elements = snapshot.document.elements
+        // 离线演示只能列出元素名称：用户要的是「解释」时如实说明做不到
+        const explanationNote = /解释|介绍|说明一下|讲一下|为什么|为何/.test(message)
+          ? `\n\n离线演示只能列出元素名称，无法解释或改写内容；${MOCK_SWITCH_HINT}。`
+          : ''
+        const mentioned = mentionedIds
+          .map((id) => elements[id])
+          .filter((item): item is CanvasElement => item !== undefined)
+        if (mentioned.length > 0) {
+          const lines = describeElements(
+            snapshot.document,
+            mentioned.map((item) => item.id),
+          )
+          yield {
+            kind: 'say',
+            text: `针对提及的 ${mentioned.length} 个画布元素：\n${lines.map((line) => `- ${line}`).join('\n')}${explanationNote}`,
+          }
+          return
+        }
+        const selected = snapshot.selectedIds
+          .map((id) => elements[id])
+          .filter((item): item is CanvasElement => item !== undefined)
+        if (selected.length > 0) {
+          const lines = describeElements(
+            snapshot.document,
+            selected.map((item) => item.id),
+          )
+          yield {
+            kind: 'say',
+            text: `当前选中了 ${selected.length} 个画布元素：\n${lines.map((line) => `- ${line}`).join('\n')}${explanationNote}`,
+          }
+          return
+        }
+        const all = Object.values(elements)
+        if (all.length === 0) {
+          yield {
+            kind: 'say',
+            text: '当前画布为空，你可以直接发送“生成示例流程图”或“生成项目推进时间线”开始创作。',
+          }
+          return
+        }
+        const visible = all.filter((item) => item.type !== 'connector' && item.type !== 'scene')
+        const connectors = all.filter((item) => item.type === 'connector')
+        const preview = elementNames(
+          snapshot.document,
+          visible.slice(0, 6).map((item) => item.id),
+        )
+        yield {
+          kind: 'say',
+          text: `当前画布共有 ${visible.length} 个可见元素与 ${connectors.length} 条连线，包含：${preview}。`,
+        }
+        return
+      }
+
+      // 3.5 兼容「删除左边的节点」等依赖提及或选区的表述，禁止扩大到整图。
+      if (isExplicitDeleteIntent) {
+        const text = await deleteReply({ target: 'elements', scope: 'context', subject })
+        yield { kind: 'say', text }
+        return
+      }
+
+      // 4. 节点连线意图（优先作用于 @ 提及目标，其次当前选区）
+      if (/连接|连线|串联/.test(intentMessage)) {
+        const { pairs } = computeMissingConnections(deps.getSnapshot(), true, mentionedIds)
+        if (pairs.length === 0) {
+          yield {
+            kind: 'say',
+            text: '当前没有可补充的新增节点连线（请至少准备 2 个未相连的图形/文本节点）。',
+          }
+          return
+        }
+        const result = await ctx.callTool(nextCall('connect_elements', { connections: pairs }))
+        // 连线没有自己的名称：用「起点 → 终点」说明，两端取元素名称
+        const document = deps.getSnapshot().document
+        const endpointNames = nameMapOf(
+          document,
+          pairs.flatMap((pair) => [pair.fromId, pair.toId]),
+        )
+        const endpointOf = (id: string): string => endpointNames.get(id) ?? '已删除的元素'
+        const connectionNames = pairs
+          .slice(0, 6)
+          .map((pair) => `${endpointOf(pair.fromId)} → ${endpointOf(pair.toId)}`)
+        const connectionText =
+          pairs.length > 6
+            ? `${connectionNames.join('、')} 等 ${pairs.length} 条连线`
+            : connectionNames.join('、')
+        yield {
+          kind: 'say',
+          text: result.ok
+            ? `${result.summary ?? `已创建 ${pairs.length} 条连线`}。新增连线：${connectionText}`
+            : `连线未创建成功：${result.message}`,
+        }
+        return
+      }
+
+      // 5. 版面整理意图（优先作用于 @ 提及目标，其次当前选区）
+      if (/整理|排布|排列|对齐|网格|横向|纵向/.test(intentMessage)) {
+        const snapshot = deps.getSnapshot()
+        const focusIds = mentionedIds.length > 0 ? mentionedIds : snapshot.selectedIds
+        const selected = focusIds
+          .map((id) => snapshot.document.elements[id])
+          .filter(
+            (item): item is CanvasElement =>
+              item !== undefined &&
+              item.type !== 'connector' &&
+              item.type !== 'scene' &&
+              item.sceneId === undefined,
+          )
+        const targets = (selected.length >= 2 ? selected : visibleFreeNodes(snapshot)).slice(
+          0,
+          MAX_ARRANGE_NODES,
+        )
+        if (targets.length < 2) {
+          yield {
+            kind: 'say',
+            text: '当前画布至少需要 2 个可排布的自由元素才能执行版面整理。',
+          }
+          return
+        }
+        const layout = pickArrangeLayout(intentMessage, targets)
+        const result = await ctx.callTool(
+          nextCall('arrange_elements', {
+            elementIds: targets.map((item) => item.id),
+            layout,
+            gap: 32,
+          }),
+        )
+        yield {
+          kind: 'say',
+          text: result.ok
+            ? result.affectedIds.length > 0
+              ? `${result.summary ?? '已完成元素整理'}。调整元素：${namesOf(result.affectedIds)}`
+              : (result.summary ?? '元素位置没有变化。')
+            : `版面整理未成功：${result.message}`,
+        }
+        return
+      }
+
+      // 6. 元素搜索定位意图
+      if (/搜索|查找|定位|找一下/.test(message)) {
+        yield { kind: 'say', text: await searchReply(extractSearchQuery(message)) }
+        return
+      }
+
+      // 7. 结构化场景生成意图（create_scene）
+      if (sceneTemplate !== undefined) {
+        const sceneResult: ToolExecutionResult = await ctx.callTool(
+          nextCall('create_scene', buildSceneInput(sceneTemplate, message)),
+        )
+        if (sceneResult.ok) {
+          yield {
+            kind: 'say',
+            text: `${sceneResult.summary ?? '已创建结构化场景'}。包含元素：${namesOf(sceneResult.affectedIds)}`,
+          }
+          return
+        }
+
+        // 当现有非空画布占用了场景中心区时，改用防重叠小批量节点补充并如实说明
+        const baseY = computeNextVerticalBaseY(deps.getSnapshot())
+        const topic = extractTopicLabel(message, '新增主题模块')
+        const fallbackResult = await ctx.callTool(
+          nextCall(
+            'create_elements',
+            buildFlowElementsPayload(
+              `${topic}（补充模块）`,
+              [`${topic} · 要点一`, `${topic} · 要点二`, `${topic} · 要点三`],
+              baseY,
+              false,
+            ),
+          ),
+        )
+        yield {
+          kind: 'say',
+          text: fallbackResult.ok
+            ? `画布中央区域已被既有元素占用，放不下完整场景；已在下方（y=${baseY}）补充一个三步模块：${namesOf(fallbackResult.affectedIds)}`
+            : `场景创建未成功：${fallbackResult.message}`,
+        }
+        return
+      }
+
+      // 8. 流程类请求：离线演示的示例能力，标题取自输入主题；空白画布首轮仍是 6 元素流程，
+      //    非空画布按既有内容下方追加（追加落点见 computeNextVerticalBaseY）
+      const asksFlow = !domainRequest && (FLOW_REQUEST_RE.test(message) || /示例/.test(message))
+      const snapshot = deps.getSnapshot()
+      if (!asksFlow) {
+        // 未命中任何规则：不再写入与输入无关的固定流程，如实说明离线演示的范围与切换入口
+        yield {
+          kind: 'say',
+          text: `离线演示不支持这条指令，画布没有改动。当前是 Mock 模式，不连接大模型，只支持${MOCK_DEMO_SCOPE}；想按自己的描述生成或修改内容，${MOCK_SWITCH_HINT}。`,
+        }
+        return
+      }
+
+      const topic = extractFlowTopic(message)
+      const wantsBuiltinExample = BUILTIN_EXAMPLE_RE.test(topic)
+      const isBlank = Object.keys(snapshot.document.elements).length === 0
+      const baseY = computeNextVerticalBaseY(snapshot)
+      const title = wantsBuiltinExample
+        ? isBlank
+          ? DEMO_FLOW_TITLE
+          : '示例流程'
+        : topic || '示例流程'
+      const steps = wantsBuiltinExample && isBlank ? DEMO_FLOW_STEPS : PLACEHOLDER_FLOW_STEPS
       const result = await ctx.callTool(
-        nextCall('summarize_canvas_history', { focus: summarizeHistoryFocus(intentMessage) }),
+        nextCall('create_elements', buildFlowElementsPayload(title, steps, baseY, isBlank)),
       )
       if (!result.ok) {
-        yield { kind: 'say', text: `历史总结调用未成功：${result.message}` }
-        return
-      }
-      const refText = namesOf(result.affectedIds)
-      yield {
-        kind: 'say',
-        text:
-          refText === ''
-            ? (result.summary ?? '已完成画布历史总结。')
-            : `${result.summary ?? '已完成画布历史总结。'}\n\n涉及存活元素：${refText}`,
-      }
-      return
-    }
-
-    // 2. 结构体检与可选一键修复（兼容单源规则引擎五类建议提示词，不劫持普通连线/排布选区指令）
-    const isRuleSuggestion = RULE_ENGINE_SUGGESTION_RE.test(intentMessage)
-    if (
-      !readDomain &&
-      (isRuleSuggestion ||
-        /体检|诊断|健康|孤立|重叠|遮挡|层级混乱|流向混乱|双向.*环路|重复文案|重复文本|重复节点|空白图形/.test(
-          intentMessage,
-        ))
-    ) {
-      const inspectResult = await ctx.callTool(nextCall('inspect_canvas', {}))
-      if (!inspectResult.ok) {
-        yield { kind: 'say', text: `画布体检失败：${inspectResult.message}` }
+        yield { kind: 'say', text: `创建未成功：${result.message}` }
         return
       }
 
-      const wantsAutoFix =
-        isRuleSuggestion ||
-        /修复|解决|补充连线|补线|拉开间距|重新规划|重新梳理|重新计算|补充清晰|补充明确|具体区分名称|清理重复|补齐/.test(
-          intentMessage,
-        )
-      if (!wantsAutoFix) {
-        const report = inspectResult.output as InspectCanvasOutput | undefined
-        const refText = namesOf(inspectResult.affectedIds)
-        // 体检结果原文按「[类别] …（建议工具：…；元素：ID）」逐条列出，回复里改用体检摘要与逐条的问题明细
-        const findingLines = (report?.findings ?? []).map((finding) => `- ${finding.detail}`)
-        yield {
-          kind: 'say',
-          text:
-            refText === '' || report === undefined || findingLines.length === 0
-              ? (report?.summary ?? '画布结构状态良好。')
-              : `${report.summary}\n${findingLines.join('\n')}\n\n可在执行记录中点击定位问题元素：${refText}`,
-        }
-        return
+      // 新建的元素要等工具返回后才在快照里：取最新快照来命名三个步骤
+      const stepNames = describeElements(deps.getSnapshot().document, result.affectedIds)
+        .filter((name) => name.startsWith('矩形'))
+        .join(' → ')
+      const placeholderNote = `离线演示不会理解指令里的具体内容，这三个步骤只是占位；需要真正的流程拆解，${MOCK_SWITCH_HINT}。`
+      let text: string
+      if (isBlank && wantsBuiltinExample) {
+        text = `已创建离线示例流程「${DEMO_FLOW_TITLE}」：${stepNames}。\n\n当前是离线演示，只支持${MOCK_DEMO_SCOPE}；想按自己的描述生成内容，${MOCK_SWITCH_HINT}。`
+      } else if (isBlank) {
+        text =
+          (topic === '' ? '已生成一条三步示例流程' : `已按主题「${topic}」生成一条三步示例流程`) +
+          `（${PLACEHOLDER_FLOW_STEPS.join(' → ')}）。${placeholderNote}`
+      } else {
+        text = `已在现有内容下方（y=${baseY}）追加示例流程「${title}」。${placeholderNote}`
       }
-
-      const fromCapsule = intentMessage === CAPSULE_REPAIR_PROMPT
-      const overlapOnly = intentMessage === CAPSULE_OVERLAP_PROMPT
-      if (!mentionedIds.length && (fromCapsule || overlapOnly || original !== instruction)) {
-        yield { kind: 'say', text: '未找到提及的元素，请重新选择要修复的节点。' }
-        return
-      }
-      const report = inspectResult.output as InspectCanvasOutput | undefined
-      // 单项修复不能顺带补线或移动未选中的其他流程。
-      const scoped = new Set(mentionedIds)
-      const crossing = report?.findings.find(
-        (f) => f.crossings?.length && intentMessage === f.suggestion,
-      )
-      const findings = (report?.findings ?? []).filter((finding) => {
-        if (
-          scoped.size &&
-          !(finding.repairElementIds ?? finding.elementIds).some((id) => scoped.has(id))
-        )
-          return false
-        if (overlapOnly) return finding.kind === 'overlapping-elements'
-        return !crossing || finding === crossing
-      })
-      const findingKinds = new Set(findings.map((finding) => finding.kind))
-      const fixNotes: string[] = []
-      const fixedIds: string[] = []
-
-      if (findingKinds.has('isolated-node')) {
-        // 全图扫描会按 x 排序给每一对相邻自由图形补线;若直接全用,会把两个本来
-        // 各自连通的集群在交界处桥接起来。这里只保留至少一端是规则引擎判定为
-        // 孤立的图形,确保「孤立节点联通」不会改动既有拓扑。
-        const isolatedIds = new Set(
-          findings
-            .filter((finding) => finding.kind === 'isolated-node')
-            .flatMap((finding) => finding.elementIds)
-            .filter((id) => !scoped.size || scoped.has(id)),
-        )
-        const { pairs } = computeMissingConnections(deps.getSnapshot(), false)
-        const isolatedPairs = pairs.filter(
-          (pair) =>
-            (!scoped.size || (scoped.has(pair.fromId) && scoped.has(pair.toId))) &&
-            (isolatedIds.has(pair.fromId) || isolatedIds.has(pair.toId)),
-        )
-        const connections = fromCapsule
-          ? (attachIsolatedNodes(deps.getSnapshot(), isolatedIds) ?? isolatedPairs)
-          : isolatedPairs
-        if (connections.length > 0) {
-          const connectRes = await ctx.callTool(nextCall('connect_elements', { connections }))
-          if (connectRes.ok) {
-            fixNotes.push(`已补充 ${connections.length} 条流程连线`)
-            fixedIds.push(...connectRes.affectedIds)
-          }
-        }
-      }
-
-      let layoutNotes = ''
-      const hierarchy = findings.find((finding) => finding.kind === 'hierarchy-disorder')
-      let needsSpacing = findingKinds.has('overlapping-elements')
-      if (hierarchy) {
-        const { plans, pending, wholeFlowCycle } = planHierarchyRepairs(
-          deps.getSnapshot(),
-          hierarchy,
-          scoped,
-          fromCapsule,
-        )
-        // 网格会覆盖刚修好的流程。仅全图联通成环且还要处理孤立或重叠时沿用普通间距整理。
-        needsSpacing = wholeFlowCycle && (needsSpacing || findingKinds.has('isolated-node'))
-        for (const plan of plans) {
-          const arrangeRes = await ctx.callTool(nextCall('arrange_elements', plan))
-          if (!arrangeRes.ok) {
-            pending.add('部分布局无法自动整理，请核对连线方向与可用空间。')
-          } else if (arrangeRes.affectedIds.length > 0) {
-            fixNotes.push(`已按 ${plan.layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
-            fixedIds.push(...arrangeRes.affectedIds)
-          }
-        }
-        layoutNotes = [...pending].join('')
-      }
-
-      if (needsSpacing) {
-        // 未涉及布局告警的旁注保留原位，也不占用批量排版的名额。
-        const involved = new Set(
-          findings
-            .filter((f) => f.kind === 'overlapping-elements' || f.kind === 'hierarchy-disorder')
-            .flatMap((f) => f.repairElementIds ?? f.elementIds),
-        )
-        const targets = layoutCards(visibleFreeNodes(deps.getSnapshot())).filter(
-          (item) => involved.has(item.id) && (!scoped.size || scoped.has(item.id)),
-        )
-        const cards = fromCapsule ? includeOverlappingCycles(deps.getSnapshot(), targets) : targets
-        if (cards.length > MAX_ARRANGE_NODES) {
-          layoutNotes += '待整理节点超过排版上限（' + MAX_ARRANGE_NODES + ' 个），请分段整理。'
-        } else if (cards.length >= 2) {
-          const layout = cards.length >= 5 ? 'grid' : pickArrangeLayout(intentMessage, cards)
-          const ids = new Set(cards.map((n) => n.id))
-          const hasBranches =
-            layout === 'grid' &&
-            Object.values(deps.getSnapshot().document.elements).some(
-              (n) => n.type === 'connector' && n.text && ids.has(n.fromId) && ids.has(n.toId),
-            )
-          const arrangeRes = await ctx.callTool(
-            nextCall('arrange_elements', {
-              elementIds: [...ids],
-              layout,
-              // 带条件的分支要能放下四个汉字的标签，并在两侧留出净空。
-              gap: hasBranches ? 72 : 36,
-            }),
-          )
-          if (!arrangeRes.ok) {
-            layoutNotes += arrangeRes.message
-          } else if (arrangeRes.affectedIds.length > 0) {
-            fixNotes.push(`已按 ${layout} 重新排布 ${arrangeRes.affectedIds.length} 个元素`)
-            fixedIds.push(...arrangeRes.affectedIds)
-          }
-        }
-      }
-
-      if (findingKinds.has('unnamed-shape')) {
-        const emptyShapes = visibleFreeNodes(deps.getSnapshot()).filter(
-          (item): item is ShapeElement =>
-            item.type === 'shape' &&
-            item.text.trim() === '' &&
-            (!scoped.size || scoped.has(item.id)),
-        )
-        if (emptyShapes.length > 0) {
-          const updateRes = await ctx.callTool(
-            nextCall('update_elements', {
-              updates: emptyShapes.map((shape, idx) => ({
-                elementId: shape.id,
-                text: `功能节点 ${idx + 1}`,
-              })),
-            }),
-          )
-          if (updateRes.ok) {
-            fixNotes.push(`已为 ${emptyShapes.length} 个空白图形补充名称`)
-            fixedIds.push(...updateRes.affectedIds)
-          }
-        }
-      }
-
-      if (findingKinds.has('duplicate-content')) {
-        const freeItems = visibleFreeNodes(deps.getSnapshot())
-        const occupiedByType = new Map<string, Set<string>>()
-        const textBuckets = new Map<string, CanvasElement[]>()
-        for (const item of freeItems) {
-          if (item.type !== 'shape' && item.type !== 'text') continue
-          const normalized = item.text.trim()
-          if (normalized === '') continue
-          let occupied = occupiedByType.get(item.type)
-          if (occupied === undefined) {
-            occupied = new Set<string>()
-            occupiedByType.set(item.type, occupied)
-          }
-          occupied.add(normalized)
-          const bucketKey = `${item.type}:${normalized}`
-          const bucket = textBuckets.get(bucketKey)
-          if (bucket === undefined) textBuckets.set(bucketKey, [item])
-          else bucket.push(item)
-        }
-        const renameUpdates: Array<{ readonly elementId: string; readonly text: string }> = []
-        for (const group of textBuckets.values()) {
-          const first = group[0]
-          if (group.length < 2 || first === undefined) continue
-          if (first.type !== 'shape' && first.type !== 'text') continue
-          const baseText = first.text.trim()
-          const occupied = occupiedByType.get(first.type) ?? new Set<string>()
-          let branchIndex = 2
-          for (let idx = 1; idx < group.length; idx += 1) {
-            const target = group[idx]
-            if (target === undefined || (scoped.size && !scoped.has(target.id))) continue
-            let nextText = `${baseText}（分支 ${branchIndex}）`
-            while (occupied.has(nextText)) {
-              branchIndex += 1
-              nextText = `${baseText}（分支 ${branchIndex}）`
-            }
-            occupied.add(nextText)
-            branchIndex += 1
-            renameUpdates.push({
-              elementId: target.id,
-              text: nextText,
-            })
-          }
-        }
-        if (renameUpdates.length > 0) {
-          const dupRes = await ctx.callTool(nextCall('update_elements', { updates: renameUpdates }))
-          if (dupRes.ok) {
-            fixNotes.push(`已为 ${renameUpdates.length} 个重复文案节点补充区分名称`)
-            fixedIds.push(...dupRes.affectedIds)
-          }
-        }
-      }
-
-      if (fixNotes.length === 0) {
-        yield {
-          kind: 'say',
-          text: (report?.summary ?? '画布暂无需自动修复的结构异常。') + layoutNotes,
-        }
-        return
-      }
-
-      const verifyResult = await ctx.callTool(nextCall('inspect_canvas', {}))
-      const after = verifyResult.ok
-        ? (verifyResult.output as InspectCanvasOutput | undefined)
-        : undefined
-      let verification = ''
-      if (after?.layoutWarnings?.length) verification = after.summary
-      else if (after?.score !== undefined) verification = `复检健康评分：${after.score} 分。`
-      verification += layoutNotes
-      const uniqueIds = [...new Set(fixedIds)]
-      yield {
-        kind: 'say',
-        text: `已完成体检并执行自动修复（${fixNotes.join('；')}）。${verification}\n\n受影响元素：${namesOf(uniqueIds)}`,
-      }
-      return
-    }
-
-    // 兼容旧的按选区删除，也只读剥离提及后的指令，不能再次把标题里的冒号当作分隔符。
-    const subject = contextDeletionSubject(intentMessage)
-    const isExplicitDeleteIntent = subject !== undefined
-
-    const hasExplicitToolIntent =
-      sceneTemplate !== undefined ||
-      isExplicitDeleteIntent ||
-      /(?:画|生成|创建|绘制|制作|新建).*?(?:示例|流程|架构|链路|拓扑|示意图|步骤图)/.test(
-        intentMessage,
-      ) ||
-      /连接|连线|串联|整理|排布|排列|对齐|网格|横向|纵向|搜索|查找|定位|找一下/.test(intentMessage)
-
-    const hasPoliteActionPrefix =
-      /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:针对元素[^：:]+[：:])?\s*(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|批量)?(?:删除|移除|清除|清空|用\s*(?:arrange_elements|connect_elements))?/.test(
-        message,
-      ) &&
-      /^(?:嗨.*麻烦|请|麻烦|能|可以|能否|能不能)?(?:帮我)?(?:针对元素[^：:]+[：:])?\s*(?:画|生成|创建|绘制|制作|新建|把|将|连接|连线|串联|整理|排布|排列|批量删除|删除|移除|清除|清空|用\s*(?:arrange_elements|connect_elements))/.test(
-        message,
-      )
-
-    const isExplicitReadOnlyInquiry =
-      !/搜索|查找|定位|找一下/.test(intentMessage) &&
-      !isExplicitDeleteIntent &&
-      (/解释|介绍|说明一下|讲一下|为什么|为何|画布有什么|有哪些元素|几个元素|什么元素/.test(
-        intentMessage,
-      ) ||
-        (!hasPoliteActionPrefix &&
-          /(?:怎么|如何|是否|有没有|吗[？?]?$|[？?]$)/.test(intentMessage)))
-
-    // 3. 画布现状与选区/@ 提及问答（显式只读提问优先，避免误触发写工具改写画布）
-    if (
-      readDomain ||
-      isExplicitReadOnlyInquiry ||
-      (!hasExplicitToolIntent && /当前画布|选中.*(内容|元素)|针对元素/.test(message))
-    ) {
-      const snapshot = deps.getSnapshot()
-      const elements = snapshot.document.elements
-      // 离线演示只能列出元素名称：用户要的是「解释」时如实说明做不到
-      const explanationNote = /解释|介绍|说明一下|讲一下|为什么|为何/.test(message)
-        ? `\n\n离线演示只能列出元素名称，无法解释或改写内容；${MOCK_SWITCH_HINT}。`
-        : ''
-      const mentioned = mentionedIds
-        .map((id) => elements[id])
-        .filter((item): item is CanvasElement => item !== undefined)
-      if (mentioned.length > 0) {
-        const lines = describeElements(
-          snapshot.document,
-          mentioned.map((item) => item.id),
-        )
-        yield {
-          kind: 'say',
-          text: `针对提及的 ${mentioned.length} 个画布元素：\n${lines.map((line) => `- ${line}`).join('\n')}${explanationNote}`,
-        }
-        return
-      }
-      const selected = snapshot.selectedIds
-        .map((id) => elements[id])
-        .filter((item): item is CanvasElement => item !== undefined)
-      if (selected.length > 0) {
-        const lines = describeElements(
-          snapshot.document,
-          selected.map((item) => item.id),
-        )
-        yield {
-          kind: 'say',
-          text: `当前选中了 ${selected.length} 个画布元素：\n${lines.map((line) => `- ${line}`).join('\n')}${explanationNote}`,
-        }
-        return
-      }
-      const all = Object.values(elements)
-      if (all.length === 0) {
-        yield {
-          kind: 'say',
-          text: '当前画布为空，你可以直接发送“生成示例流程图”或“生成项目推进时间线”开始创作。',
-        }
-        return
-      }
-      const visible = all.filter((item) => item.type !== 'connector' && item.type !== 'scene')
-      const connectors = all.filter((item) => item.type === 'connector')
-      const preview = elementNames(
-        snapshot.document,
-        visible.slice(0, 6).map((item) => item.id),
-      )
-      yield {
-        kind: 'say',
-        text: `当前画布共有 ${visible.length} 个可见元素与 ${connectors.length} 条连线，包含：${preview}。`,
-      }
-      return
-    }
-
-    // 3.5 兼容「删除左边的节点」等依赖提及或选区的表述，禁止扩大到整图。
-    if (isExplicitDeleteIntent) {
-      const text = await deleteReply({ target: 'elements', scope: 'context', subject })
       yield { kind: 'say', text }
-      return
     }
-
-    // 4. 节点连线意图（优先作用于 @ 提及目标，其次当前选区）
-    if (/连接|连线|串联/.test(intentMessage)) {
-      const { pairs } = computeMissingConnections(deps.getSnapshot(), true, mentionedIds)
-      if (pairs.length === 0) {
+    for await (const step of runPlan()) {
+      if (blockedWriteInAskMode && step.kind === 'say') {
         yield {
           kind: 'say',
-          text: '当前没有可补充的新增节点连线（请至少准备 2 个未相连的图形/文本节点）。',
+          text: '当前处于「Ask 只读」模式，已禁止修改画布。如需创建或编辑图形，请先在输入区切换为「Agent 编辑」模式。',
         }
         return
       }
-      const result = await ctx.callTool(nextCall('connect_elements', { connections: pairs }))
-      // 连线没有自己的名称：用「起点 → 终点」说明，两端取元素名称
-      const document = deps.getSnapshot().document
-      const endpointNames = nameMapOf(
-        document,
-        pairs.flatMap((pair) => [pair.fromId, pair.toId]),
-      )
-      const endpointOf = (id: string): string => endpointNames.get(id) ?? '已删除的元素'
-      const connectionNames = pairs
-        .slice(0, 6)
-        .map((pair) => `${endpointOf(pair.fromId)} → ${endpointOf(pair.toId)}`)
-      const connectionText =
-        pairs.length > 6
-          ? `${connectionNames.join('、')} 等 ${pairs.length} 条连线`
-          : connectionNames.join('、')
-      yield {
-        kind: 'say',
-        text: result.ok
-          ? `${result.summary ?? `已创建 ${pairs.length} 条连线`}。新增连线：${connectionText}`
-          : `连线未创建成功：${result.message}`,
-      }
-      return
+      yield step
     }
-
-    // 5. 版面整理意图（优先作用于 @ 提及目标，其次当前选区）
-    if (/整理|排布|排列|对齐|网格|横向|纵向/.test(intentMessage)) {
-      const snapshot = deps.getSnapshot()
-      const focusIds = mentionedIds.length > 0 ? mentionedIds : snapshot.selectedIds
-      const selected = focusIds
-        .map((id) => snapshot.document.elements[id])
-        .filter(
-          (item): item is CanvasElement =>
-            item !== undefined &&
-            item.type !== 'connector' &&
-            item.type !== 'scene' &&
-            item.sceneId === undefined,
-        )
-      const targets = (selected.length >= 2 ? selected : visibleFreeNodes(snapshot)).slice(
-        0,
-        MAX_ARRANGE_NODES,
-      )
-      if (targets.length < 2) {
-        yield {
-          kind: 'say',
-          text: '当前画布至少需要 2 个可排布的自由元素才能执行版面整理。',
-        }
-        return
-      }
-      const layout = pickArrangeLayout(intentMessage, targets)
-      const result = await ctx.callTool(
-        nextCall('arrange_elements', {
-          elementIds: targets.map((item) => item.id),
-          layout,
-          gap: 32,
-        }),
-      )
-      yield {
-        kind: 'say',
-        text: result.ok
-          ? result.affectedIds.length > 0
-            ? `${result.summary ?? '已完成元素整理'}。调整元素：${namesOf(result.affectedIds)}`
-            : (result.summary ?? '元素位置没有变化。')
-          : `版面整理未成功：${result.message}`,
-      }
-      return
-    }
-
-    // 6. 元素搜索定位意图
-    if (/搜索|查找|定位|找一下/.test(message)) {
-      yield { kind: 'say', text: await searchReply(extractSearchQuery(message)) }
-      return
-    }
-
-    // 7. 结构化场景生成意图（create_scene）
-    if (sceneTemplate !== undefined) {
-      const sceneResult: ToolExecutionResult = await ctx.callTool(
-        nextCall('create_scene', buildSceneInput(sceneTemplate, message)),
-      )
-      if (sceneResult.ok) {
-        yield {
-          kind: 'say',
-          text: `${sceneResult.summary ?? '已创建结构化场景'}。包含元素：${namesOf(sceneResult.affectedIds)}`,
-        }
-        return
-      }
-
-      // 当现有非空画布占用了场景中心区时，改用防重叠小批量节点补充并如实说明
-      const baseY = computeNextVerticalBaseY(deps.getSnapshot())
-      const topic = extractTopicLabel(message, '新增主题模块')
-      const fallbackResult = await ctx.callTool(
-        nextCall(
-          'create_elements',
-          buildFlowElementsPayload(
-            `${topic}（补充模块）`,
-            [`${topic} · 要点一`, `${topic} · 要点二`, `${topic} · 要点三`],
-            baseY,
-            false,
-          ),
-        ),
-      )
-      yield {
-        kind: 'say',
-        text: fallbackResult.ok
-          ? `画布中央区域已被既有元素占用，放不下完整场景；已在下方（y=${baseY}）补充一个三步模块：${namesOf(fallbackResult.affectedIds)}`
-          : `场景创建未成功：${fallbackResult.message}`,
-      }
-      return
-    }
-
-    // 8. 流程类请求：离线演示的示例能力，标题取自输入主题；空白画布首轮仍是 6 元素流程，
-    //    非空画布按既有内容下方追加（追加落点见 computeNextVerticalBaseY）
-    const asksFlow = !domainRequest && (FLOW_REQUEST_RE.test(message) || /示例/.test(message))
-    const snapshot = deps.getSnapshot()
-    if (!asksFlow) {
-      // 未命中任何规则：不再写入与输入无关的固定流程，如实说明离线演示的范围与切换入口
-      yield {
-        kind: 'say',
-        text: `离线演示不支持这条指令，画布没有改动。当前是 Mock 模式，不连接大模型，只支持${MOCK_DEMO_SCOPE}；想按自己的描述生成或修改内容，${MOCK_SWITCH_HINT}。`,
-      }
-      return
-    }
-
-    const topic = extractFlowTopic(message)
-    const wantsBuiltinExample = BUILTIN_EXAMPLE_RE.test(topic)
-    const isBlank = Object.keys(snapshot.document.elements).length === 0
-    const baseY = computeNextVerticalBaseY(snapshot)
-    const title = wantsBuiltinExample
-      ? isBlank
-        ? DEMO_FLOW_TITLE
-        : '示例流程'
-      : topic || '示例流程'
-    const steps = wantsBuiltinExample && isBlank ? DEMO_FLOW_STEPS : PLACEHOLDER_FLOW_STEPS
-    const result = await ctx.callTool(
-      nextCall('create_elements', buildFlowElementsPayload(title, steps, baseY, isBlank)),
-    )
-    if (!result.ok) {
-      yield { kind: 'say', text: `创建未成功：${result.message}` }
-      return
-    }
-
-    // 新建的元素要等工具返回后才在快照里：取最新快照来命名三个步骤
-    const stepNames = describeElements(deps.getSnapshot().document, result.affectedIds)
-      .filter((name) => name.startsWith('矩形'))
-      .join(' → ')
-    const placeholderNote = `离线演示不会理解指令里的具体内容，这三个步骤只是占位；需要真正的流程拆解，${MOCK_SWITCH_HINT}。`
-    let text: string
-    if (isBlank && wantsBuiltinExample) {
-      text = `已创建离线示例流程「${DEMO_FLOW_TITLE}」：${stepNames}。\n\n当前是离线演示，只支持${MOCK_DEMO_SCOPE}；想按自己的描述生成内容，${MOCK_SWITCH_HINT}。`
-    } else if (isBlank) {
-      text =
-        (topic === '' ? '已生成一条三步示例流程' : `已按主题「${topic}」生成一条三步示例流程`) +
-        `（${PLACEHOLDER_FLOW_STEPS.join(' → ')}）。${placeholderNote}`
-    } else {
-      text = `已在现有内容下方（y=${baseY}）追加示例流程「${title}」。${placeholderNote}`
-    }
-    yield { kind: 'say', text }
   }
 }

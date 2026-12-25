@@ -98,6 +98,7 @@ import { deriveContextHaloIds } from '../agent/context/build'
 import {
   createAnthropicProvider,
   createOpenAICompatibleProvider,
+  type CanvasWriteMode,
   type ThinkingEffort,
 } from '../agent/runtime'
 import { analyzeCanvasHealth } from '../tools/insights/diagnostics'
@@ -652,6 +653,7 @@ function createPanelDepsFor(
   runtime: ReturnType<typeof configuredRuntime>,
   effectiveModel: string | undefined,
   thinkingEffort: ThinkingEffort,
+  writeMode: CanvasWriteMode,
   searcher: CanvasElementSearcher,
   collabIdentity?: CollabIdentityProviders,
   getMentionedIds?: () => readonly string[],
@@ -660,6 +662,7 @@ function createPanelDepsFor(
   const mockStreamToolArgs = useReal ? undefined : resolveBrowserMockStreamToolArgs()
   return createPanelAssembly(store, {
     searcher,
+    writeMode,
     ...(useReal && runtime.runtimeProvider !== undefined
       ? { runtimeProvider: runtime.runtimeProvider }
       : {}),
@@ -680,7 +683,7 @@ function createPanelDepsFor(
       ...(useReal && runtime.outputTokens !== undefined
         ? { outputTokens: runtime.outputTokens }
         : {}),
-      options: { thinkingEffort },
+      options: { thinkingEffort, writeMode },
     },
   }).panelDeps
 }
@@ -1826,6 +1829,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         activeRuntime,
         effectiveModel,
         workbenchPrefs.thinkingEffort,
+        workbenchPrefs.writeMode,
         createHybridElementSearcher({
           embeddingProvider: createHttpEmbeddingProvider({
             session: embeddingSession,
@@ -1841,6 +1845,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
       activeRuntime,
       effectiveModel,
       workbenchPrefs.thinkingEffort,
+      workbenchPrefs.writeMode,
       embeddingSession,
       embeddingScope,
       collabIdentity,
@@ -6100,6 +6105,8 @@ function WorkspaceShell({
               onModeChange={onModeChange}
               thinkingEffort={workbenchPrefs.thinkingEffort}
               onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+              writeMode={workbenchPrefs.writeMode}
+              onWriteModeChange={(writeMode) => updateWorkbenchPrefs({ writeMode })}
               customModel={workbenchPrefs.customModel}
               onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
               mentionableElements={mentionableElements}
@@ -6152,6 +6159,8 @@ function WorkspaceShell({
               onOpenFlawedOrderSample={handleOpenFlawedOrderSample}
               thinkingEffort={workbenchPrefs.thinkingEffort}
               onThinkingEffortChange={(thinkingEffort) => updateWorkbenchPrefs({ thinkingEffort })}
+              writeMode={workbenchPrefs.writeMode}
+              onWriteModeChange={(writeMode) => updateWorkbenchPrefs({ writeMode })}
               customModel={workbenchPrefs.customModel}
               onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
               quickActionHint={agentMode === 'mock' ? MOCK_INLINE_AI_HINT.title : undefined}
@@ -6599,6 +6608,8 @@ function WorkspaceShell({
                 onThinkingEffortChange={(thinkingEffort) =>
                   updateWorkbenchPrefs({ thinkingEffort })
                 }
+                writeMode={workbenchPrefs.writeMode}
+                onWriteModeChange={(writeMode) => updateWorkbenchPrefs({ writeMode })}
                 customModel={workbenchPrefs.customModel}
                 onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
                 selectedCount={snapshot.selectedIds.length}

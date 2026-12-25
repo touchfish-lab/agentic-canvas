@@ -4,7 +4,12 @@ import { useEffect, useRef, useState } from 'react'
  * 模型与模式选择、标准四档思考强度、画布写入权限。
  */
 
-import { THINKING_EFFORT_OPTIONS, type ThinkingEffort } from '../runtime/providers/types'
+import {
+  CANVAS_WRITE_MODE_OPTIONS,
+  THINKING_EFFORT_OPTIONS,
+  type CanvasWriteMode,
+  type ThinkingEffort,
+} from '../runtime/providers/types'
 import type { ModeOption } from './ModeSelect'
 
 function shortModelName(model: string): string {
@@ -431,18 +436,170 @@ export function ModelConfigSelect({
   )
 }
 
+export function MiniEditIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+      className="composer-mode-icon"
+    >
+      <path
+        d="M9.6 2.2L11.8 4.4L5 11.2L2.2 11.8L2.8 9L9.6 2.2Z"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
+export function MiniLockIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 14 14"
+      fill="none"
+      aria-hidden="true"
+      className="composer-mode-icon"
+    >
+      <rect
+        x="3"
+        y="6.2"
+        width="8"
+        height="5.6"
+        rx="1.5"
+        stroke="currentColor"
+        strokeWidth="1.35"
+      />
+      <path
+        d="M4.7 6.2V4.7C4.7 3.43 5.73 2.4 7 2.4C8.27 2.4 9.3 3.43 9.3 4.7V6.2"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+}
+
+export interface CanvasWriteModeSelectProps {
+  readonly value: CanvasWriteMode
+  readonly onChange: (mode: CanvasWriteMode) => void
+  readonly open: boolean
+  readonly onToggle: () => void
+  readonly onClose: () => void
+  readonly disabled?: boolean
+  readonly placement?: 'up' | 'down'
+  readonly align?: 'left' | 'right'
+}
+
+export function CanvasWriteModeSelect({
+  value,
+  onChange,
+  open,
+  onToggle,
+  onClose,
+  disabled = false,
+  placement = 'up',
+  align = 'left',
+}: CanvasWriteModeSelectProps) {
+  const current =
+    CANVAS_WRITE_MODE_OPTIONS.find((item) => item.value === value) ?? CANVAS_WRITE_MODE_OPTIONS[0]!
+  const isAsk = current.value === 'ask'
+  const triggerLabel = isAsk ? '只读' : '编辑'
+  const popoverClass = [
+    'composer-select-popover',
+    placement === 'down' ? 'placement-down' : '',
+    align === 'right' ? 'align-right' : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return (
+    <div className="composer-select-wrap">
+      <button
+        type="button"
+        className={`composer-select-trigger composer-write-mode-trigger${open ? ' is-open' : ''}${isAsk ? ' is-engaged is-read-only' : ''}`}
+        data-testid="canvas-write-mode-trigger"
+        data-write-mode={current.value}
+        aria-label={`选择画布权限模式：当前${current.label}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        disabled={disabled}
+        title={`画布权限：${current.label}（${current.description}）`}
+        onClick={onToggle}
+      >
+        {isAsk ? <MiniLockIcon /> : <MiniEditIcon />}
+        <span>{triggerLabel}</span>
+        <MiniChevronDown />
+      </button>
+      {open && (
+        <div
+          className={popoverClass}
+          role="listbox"
+          aria-label="画布权限模式"
+          data-testid="canvas-write-mode-menu"
+        >
+          <div className="composer-select-head">画布权限</div>
+          {CANVAS_WRITE_MODE_OPTIONS.map((item) => {
+            const selected = item.value === value
+            return (
+              <button
+                key={item.value}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                data-testid={`canvas-write-mode-${item.value}`}
+                className={`composer-select-option${selected ? ' selected' : ''}`}
+                onClick={() => {
+                  onChange(item.value)
+                  onClose()
+                }}
+              >
+                <span className="composer-select-option-text">
+                  <strong className="composer-write-mode-option-title">
+                    {item.value === 'ask' ? <MiniLockIcon /> : <MiniEditIcon />}
+                    <span>{item.label}</span>
+                  </strong>
+                  <span>{item.description}</span>
+                </span>
+                {selected && (
+                  <span className="composer-select-check">
+                    <MiniCheck />
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export type WorkbenchModelProps = Omit<ModelConfigSelectProps, 'open' | 'onToggle' | 'onClose'>
 export function WorkbenchControls({
   model,
   effort,
   onEffort,
+  writeMode = 'edit',
+  onWriteMode,
+  disabled = false,
 }: {
   model?: WorkbenchModelProps
   effort: ThinkingEffort
   onEffort?: (e: ThinkingEffort) => void
+  writeMode?: CanvasWriteMode
+  onWriteMode?: (mode: CanvasWriteMode) => void
+  disabled?: boolean
 }) {
-  const [menu, setMenu] = useState<'model' | 'thinking' | null>(null)
+  const [menu, setMenu] = useState<'model' | 'thinking' | 'writeMode' | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const controlsDisabled = disabled || model?.disabled === true
   useEffect(() => {
     if (!menu) return
     const close = (event: PointerEvent) => {
@@ -458,14 +615,25 @@ export function WorkbenchControls({
       document.removeEventListener('keydown', escape)
     }
   }, [menu])
-  if (!model && !onEffort) return null
+  if (!model && !onEffort && !onWriteMode) return null
   return (
     <div className="composer-controls-bar" ref={root}>
       {model && (
         <ModelConfigSelect
           {...model}
+          disabled={controlsDisabled}
           open={menu === 'model'}
           onToggle={() => setMenu(menu === 'model' ? null : 'model')}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {onWriteMode && (
+        <CanvasWriteModeSelect
+          value={writeMode}
+          onChange={onWriteMode}
+          disabled={controlsDisabled}
+          open={menu === 'writeMode'}
+          onToggle={() => setMenu(menu === 'writeMode' ? null : 'writeMode')}
           onClose={() => setMenu(null)}
         />
       )}
@@ -473,6 +641,7 @@ export function WorkbenchControls({
         <ThinkingEffortSelect
           value={effort}
           onChange={onEffort}
+          disabled={controlsDisabled}
           open={menu === 'thinking'}
           onToggle={() => setMenu(menu === 'thinking' ? null : 'thinking')}
           onClose={() => setMenu(null)}

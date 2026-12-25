@@ -10,6 +10,20 @@ export type ProviderMessage = AgentHistoryMessage
 /** 模型思考强度档位(由前端调节并透传至各供应商协议) */
 export type ThinkingEffort = 'none' | 'low' | 'high' | 'max'
 
+/** 画布写入权限模式：edit 允许调用读写工具，ask 物理裁剪写工具并阻断一切写入 */
+export type CanvasWriteMode = 'edit' | 'ask'
+
+export interface CanvasWriteModeOption {
+  readonly value: CanvasWriteMode
+  readonly label: string
+  readonly description: string
+}
+
+export const CANVAS_WRITE_MODE_OPTIONS: readonly CanvasWriteModeOption[] = [
+  { value: 'edit', label: 'Agent 编辑', description: '可读写画布，改动附带真实事务回执与按轮撤回' },
+  { value: 'ask', label: 'Ask 只读', description: '物理移除所有写工具，仅允许分析、检索与问答' },
+]
+
 export interface ThinkingEffortOption {
   readonly value: ThinkingEffort
   readonly label: string
