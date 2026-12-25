@@ -186,6 +186,8 @@ export interface ToolExecutionContext {
   readonly store: ToolStorePort
   /** tempId 解析器(D10:episode 级作用域,一条用户指令内跨工具调用共享) */
   readonly tempIds: TempIdMapper
+  /** 可选取消信号:供外部网络请求类工具在画布切换、停止或超时时及时中止 */
+  readonly signal?: AbortSignal
 }
 
 /**

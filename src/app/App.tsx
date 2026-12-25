@@ -50,8 +50,19 @@ import {
   buildConnectorEndpointPatch,
   buildReverseConnectorPatch,
 } from '../canvas/interactions/connectorEditing'
-import { hasOpenModal } from '../canvas/interactions/modalGuard'
-import { type AttributionKind, deriveElementAttributions } from '../canvas/attribution'
+import {
+  canReceiveFocus,
+  getTabbableElements,
+  hasOpenModal,
+  isTopModalLayer,
+  registerModalLayer,
+  syncModalLayerInert,
+} from '../canvas/interactions/modalGuard'
+import {
+  type AttributionKind,
+  deriveElementAttributions,
+  resolveActiveTransactions,
+} from '../canvas/attribution'
 import {
   affectedIdsForAuditEntry,
   elementIdsForActor,
@@ -244,6 +255,14 @@ import {
   type ThemePreset,
   type ThemePresetId,
 } from './themePresets'
+import { Button } from '@components/ui/button'
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+} from '@components/ui/dialog'
 import { TooltipProvider } from '@components/ui/tooltip'
 import { SettingsDrawer } from './ui/SettingsDrawer'
 import { ExportPopover } from './ui/ExportPopover'
@@ -418,85 +437,238 @@ interface AppShell {
   readonly sharedRoomParam: string | null
 }
 
-const HarnessContext = createContext<UseAgentHarnessResult | null>(null)
-
-interface MentionHolder {
-  readonly get: () => readonly string[]
-  readonly set: (next: readonly string[]) => void
+interface ActiveHarnessContextValue {
+  readonly harness: UseAgentHarnessResult
+  readonly basePanelDeps: AgentPanelDeps
 }
 
+const HarnessContext = createContext<ActiveHarnessContextValue | null>(null)
+
 function ActiveHarnessProvider({
-  deps,
+  createAssembly,
   canvasId,
   imageMode,
-  mentionHolder,
+  writeMode,
+  activeSessionBusyOrPreparingRef,
   children,
 }: {
-  readonly deps: AgentPanelDeps
+  readonly createAssembly: () => ReturnType<typeof createPanelAssembly>
   readonly canvasId?: string
   readonly imageMode: 'native' | 'local'
-  readonly mentionHolder: MentionHolder
+  readonly writeMode: CanvasWriteMode
+  readonly activeSessionBusyOrPreparingRef: { current: boolean }
   readonly children: ReactNode
 }) {
-  const rawHarness = useAgentHarness(deps, canvasId, { imageMode })
-  const [retryTracker] = useState(() => {
-    let lastIds: readonly string[] = []
-    let token = 0
-    return {
-      recordSend(ids: readonly string[]) {
-        token += 1
-        lastIds = [...ids]
-      },
-      beginRetry() {
-        token += 1
-        return { token, ids: lastIds }
-      },
-      isCurrent(candidate: number) {
-        return token === candidate
-      },
-    }
+  // createAssembly 使用 deferStoreSubscription=true，构造阶段无副作用，仅在下方 effect 挂载监听。
+  const currentAssembly = useMemo(() => createAssembly(), [createAssembly])
+
+  const rawHarness = useAgentHarness(currentAssembly.panelDeps, canvasId, {
+    imageMode,
+    writeMode,
   })
 
-  const sendWithMentionMemory = useCallback<UseAgentHarnessResult['send']>(
-    (text, images, onStarted) => {
-      const ids = mentionHolder.get()
-      return rawHarness.send(text, images, () => {
-        retryTracker.recordSend(ids)
-        onStarted?.()
-      })
-    },
-    [mentionHolder, rawHarness, retryTracker],
-  )
-
-  const retryWithMentionMemory = useCallback<UseAgentHarnessResult['retry']>(async () => {
-    const { token, ids } = retryTracker.beginRetry()
-    if (ids.length > 0) {
-      mentionHolder.set(ids)
+  useLayoutEffect(() => {
+    activeSessionBusyOrPreparingRef.current = rawHarness.busy || Boolean(rawHarness.preparing)
+    return () => {
+      activeSessionBusyOrPreparingRef.current = false
     }
-    try {
-      await rawHarness.retry()
-    } finally {
-      if (retryTracker.isCurrent(token)) {
-        mentionHolder.set([])
+  }, [activeSessionBusyOrPreparingRef, rawHarness.busy, rawHarness.preparing])
+
+  const retiredDisposersRef = useRef<Array<() => void>>([])
+  const busyRef = useRef(rawHarness.busy)
+  useLayoutEffect(() => {
+    busyRef.current = rawHarness.busy
+  }, [rawHarness.busy])
+
+  // 仅对已提交挂载的装配实例挂载 store.subscribe，并在替换或卸载时成对清理，StrictMode 双调零泄漏。
+  useEffect(() => {
+    const retired = retiredDisposersRef.current
+    currentAssembly.attach()
+    return () => {
+      if (busyRef.current) {
+        retired.push(currentAssembly.dispose)
+      } else {
+        currentAssembly.dispose()
       }
     }
-  }, [mentionHolder, rawHarness, retryTracker])
+  }, [currentAssembly])
 
-  const harness = useMemo<UseAgentHarnessResult>(
+  useEffect(() => {
+    if (!rawHarness.busy && retiredDisposersRef.current.length > 0) {
+      const disposers = retiredDisposersRef.current.splice(0)
+      for (const dispose of disposers) dispose()
+    }
+  }, [rawHarness.busy])
+
+  useEffect(() => {
+    const retired = retiredDisposersRef.current
+    return () => {
+      const disposers = retired.splice(0)
+      for (const dispose of disposers) dispose()
+    }
+  }, [])
+
+  const contextValue = useMemo<ActiveHarnessContextValue>(
     () => ({
-      ...rawHarness,
-      send: sendWithMentionMemory,
-      retry: retryWithMentionMemory,
+      harness: rawHarness,
+      basePanelDeps: currentAssembly.panelDeps,
     }),
-    [rawHarness, retryWithMentionMemory, sendWithMentionMemory],
+    [rawHarness, currentAssembly.panelDeps],
   )
 
   // 让输入更新只通知编辑器，避免每次按键都重绘整个画布。
 
   return (
-    <HarnessContext.Provider value={harness}>
+    <HarnessContext.Provider value={contextValue}>
       <ComposerDraftProvider>{children}</ComposerDraftProvider>
     </HarnessContext.Provider>
+  )
+}
+
+function BusyCanvasSwitchDialog({
+  targetLabel,
+  committedTxCount,
+  canRevert,
+  onStay,
+  onStopAndKeep,
+  onStopAndRevert,
+}: {
+  readonly targetLabel: string
+  readonly committedTxCount: number
+  readonly canRevert: boolean
+  readonly onStay: () => void
+  readonly onStopAndKeep: () => void
+  readonly onStopAndRevert: () => void
+}) {
+  const backdropRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const stayButtonRef = useRef<HTMLButtonElement>(null)
+  const onStayRef = useRef(onStay)
+  useLayoutEffect(() => {
+    onStayRef.current = onStay
+  }, [onStay])
+
+  useLayoutEffect(() => {
+    const backdrop = backdropRef.current
+    const dialog = dialogRef.current
+    if (backdrop === null || dialog === null) return
+
+    const previouslyFocused = document.activeElement
+    const unregister = registerModalLayer(backdrop)
+    if (stayButtonRef.current !== null) stayButtonRef.current.focus()
+    else dialog.focus()
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopModalLayer(backdrop) || event.defaultPrevented) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onStayRef.current()
+        return
+      }
+      if (event.key === 'Tab') {
+        const tabbables = getTabbableElements(dialog)
+        event.preventDefault()
+        event.stopPropagation()
+        if (tabbables.length === 0) {
+          dialog.focus()
+          return
+        }
+        const activeIndex = tabbables.findIndex((element) => element === document.activeElement)
+        const nextIndex =
+          activeIndex < 0
+            ? event.shiftKey
+              ? tabbables.length - 1
+              : 0
+            : (activeIndex + (event.shiftKey ? -1 : 1) + tabbables.length) % tabbables.length
+        tabbables[nextIndex]?.focus()
+      }
+    }
+
+    const onFocusIn = (event: FocusEvent) => {
+      if (!isTopModalLayer(backdrop)) return
+      const target = event.target
+      if (target instanceof Node && dialog.contains(target)) return
+      if (stayButtonRef.current !== null) stayButtonRef.current.focus()
+      else dialog.focus()
+    }
+
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('focusin', onFocusIn, true)
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('focusin', onFocusIn, true)
+      unregister()
+      if (canReceiveFocus(previouslyFocused)) previouslyFocused.focus({ preventScroll: true })
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    syncModalLayerInert()
+  })
+
+  return (
+    <Dialog open modal={false} onOpenChange={(open) => !open && onStay()}>
+      <DialogBackdrop unstyled ref={backdropRef} className="confirm-backdrop">
+        <DialogContent
+          unstyled
+          ref={dialogRef}
+          className="confirm-dialog"
+          style={{ width: 'min(480px, 100%)' }}
+          aria-labelledby="confirm-busy-canvas-switch-title"
+          tabIndex={-1}
+          data-testid="confirm-dialog-busy-canvas-switch"
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => event.preventDefault()}
+          onPointerDownOutside={(event) => event.preventDefault()}
+          onFocusOutside={(event) => event.preventDefault()}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <DialogTitle unstyled id="confirm-busy-canvas-switch-title">
+            当前画布仍在生成中
+          </DialogTitle>
+          <p data-testid="busy-switch-summary">
+            {committedTxCount > 0
+              ? `准备${targetLabel}。当前轮次已应用 ${committedTxCount} 个事务，继续切换将中断本次生成。`
+              : `准备${targetLabel}。当前轮次尚未提交画布改动，继续切换将中断本次生成。`}
+          </p>
+          <DialogFooter unstyled className="confirm-actions" style={{ flexWrap: 'wrap' }}>
+            <Button
+              unstyled
+              ref={stayButtonRef}
+              type="button"
+              className="confirm-cancel"
+              data-testid="busy-switch-stay"
+              onClick={onStay}
+            >
+              继续留在本画布
+            </Button>
+            <Button
+              unstyled
+              type="button"
+              className="confirm-cancel"
+              data-testid="busy-switch-keep"
+              onClick={onStopAndKeep}
+            >
+              {committedTxCount > 0 ? `停止并保留改动（${committedTxCount}）` : '停止并切换'}
+            </Button>
+            <Button
+              unstyled
+              type="button"
+              className="confirm-danger"
+              data-testid="busy-switch-revert"
+              disabled={!canRevert}
+              title={canRevert ? '停止当前生成并撤回本轮已提交的改动' : '本轮尚无可撤回的画布改动'}
+              onClick={onStopAndRevert}
+            >
+              停止并撤回本轮
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </DialogBackdrop>
+    </Dialog>
   )
 }
 
@@ -647,7 +819,7 @@ function resolveBrowserMockStreamToolArgs(): { readonly delayMs: number } | unde
   return { delayMs: mode === 'test' ? 0 : 45 }
 }
 
-function createPanelDepsFor(
+function createPanelAssemblyFor(
   store: CanvasStore,
   mode: AgentMode,
   runtime: ReturnType<typeof configuredRuntime>,
@@ -657,12 +829,13 @@ function createPanelDepsFor(
   searcher: CanvasElementSearcher,
   collabIdentity?: CollabIdentityProviders,
   getMentionedIds?: () => readonly string[],
-): ReturnType<typeof createPanelAssembly>['panelDeps'] {
+): ReturnType<typeof createPanelAssembly> {
   const useReal = resolveAgentMode(mode, runtime.runtimeProvider !== undefined) === 'real'
   const mockStreamToolArgs = useReal ? undefined : resolveBrowserMockStreamToolArgs()
   return createPanelAssembly(store, {
     searcher,
     writeMode,
+    deferStoreSubscription: true,
     ...(useReal && runtime.runtimeProvider !== undefined
       ? { runtimeProvider: runtime.runtimeProvider }
       : {}),
@@ -685,7 +858,7 @@ function createPanelDepsFor(
         : {}),
       options: { thinkingEffort, writeMode },
     },
-  }).panelDeps
+  })
 }
 
 function useCanvasScale(
@@ -1813,6 +1986,7 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     )
   }, [collabIdentity, collabStatus.peers, selfPeer.actorId, workbenchPrefs.userName])
 
+  const activeSessionBusyOrPreparingRef = useRef(false)
   // 工具注册表会随聊天模型、思考强度等重建，向量路由未变化时沿用故障记录。
   const [embeddingSession] = useState(createEmbeddingSession)
   const embeddingScope = JSON.stringify([
@@ -1821,9 +1995,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
     serverProviderSettings?.baseURL,
     serverProviderSettings?.hasApiKey,
   ])
-  const basePanelDeps = useMemo(
+  const createSessionAssembly = useCallback(
     () =>
-      createPanelDepsFor(
+      createPanelAssemblyFor(
         store,
         agentMode,
         activeRuntime,
@@ -1939,7 +2113,9 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
         const combined = [...prev.sessions, ...appended]
         const currentActive = prev.sessions.find((s) => s.id === prev.activeId)
         const switchToRemote =
-          currentActive !== undefined && isDisposableEmptySession(currentActive)
+          currentActive !== undefined &&
+          !activeSessionBusyOrPreparingRef.current &&
+          isDisposableEmptySession(currentActive)
         const nextActiveId = switchToRemote
           ? sortCanvasSessionsByRecency(appended)[0]!.id
           : prev.activeId
@@ -2259,10 +2435,11 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
           <PersistentSidebarLayout>
             <ActiveHarnessProvider
               key={`${activeSession.id}-${conversationKey}`}
-              deps={basePanelDeps}
+              createAssembly={createSessionAssembly}
               canvasId={activeSession?.id}
               imageMode={imageMode}
-              mentionHolder={mentionHolder}
+              writeMode={workbenchPrefs.writeMode}
+              activeSessionBusyOrPreparingRef={activeSessionBusyOrPreparingRef}
             >
               <WorkspaceShell
                 store={store}
@@ -2279,7 +2456,6 @@ export function App({ autoSyncProviderSettings = import.meta.env.MODE !== 'test'
                 modeOptions={modeOptions}
                 agentMode={agentMode}
                 onModeChange={handleModeChange}
-                basePanelDeps={basePanelDeps}
                 sessions={sessions}
                 activeId={activeId}
                 activeIdRef={activeIdRef}
@@ -2437,7 +2613,6 @@ interface WorkspaceShellProps {
   readonly modeOptions: readonly { readonly value: string; readonly label: string }[]
   readonly agentMode: AgentMode
   readonly onModeChange: (next: string) => void
-  readonly basePanelDeps: AgentPanelDeps
   readonly sessions: CanvasSessionState['sessions']
   readonly activeId: string
   readonly activeIdRef: { current: string }
@@ -2525,7 +2700,6 @@ function WorkspaceShell({
   modeOptions,
   agentMode,
   onModeChange,
-  basePanelDeps,
   sessions,
   activeId,
   activeIdRef,
@@ -2578,7 +2752,7 @@ function WorkspaceShell({
   autoSyncRemotePersistence = false,
   remoteKnownIdsRef,
 }: WorkspaceShellProps) {
-  const harness = useContext(HarnessContext)!
+  const { harness, basePanelDeps } = useContext(HarnessContext)!
   const activeSession = sessions.find((s) => s.id === activeId) ?? sessions[0]
   const snapshot = useCanvasSnapshot(store)
 
@@ -2642,7 +2816,7 @@ function WorkspaceShell({
   const drawerAgentShowsLiveStatus = rightAgentOpen
   const activeActorId =
     collabStatus.mode === 'collab' ? collabStatus.self.actorId : LOCAL_USER_ACTOR_ID
-  const { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes } =
+  const { undo, redo, canUndo, canRedo, previewEpisodesRevert, revertEpisodes, revertedEpisodes } =
     useCanvasUndo(store, activeSession?.id, activeActorId)
 
   // 尚未定稿的元素：用户刚手工新建、还没来得及输入文字，暂不参与体检判定（只存在于内存中）
@@ -2739,6 +2913,13 @@ function WorkspaceShell({
   const [confirmCloseCanvasOpen, setConfirmCloseCanvasOpen] = useState(false)
   // 左侧列表菜单里待删除的画布(issue #154):非 null 时显示删除确认弹窗
   const [deleteCanvasId, setDeleteCanvasId] = useState<string | null>(null)
+  // 运行中切换画布二次确认：保留当前画布、停止并保留改动、或停止并撤回本轮
+  const [pendingBusySwitch, setPendingBusySwitch] = useState<{
+    readonly label: string
+    readonly run: () => void
+    readonly turnId: string | null
+    readonly episode: string | null
+  } | null>(null)
   const [workbenchToast, setWorkbenchToast] = useState<{
     readonly text: string
     readonly actionLabel?: string
@@ -2897,9 +3078,7 @@ function WorkspaceShell({
       receiptTimerRef.current = null
       if (prevBusyRef.current) return
       const { lastCompletedTurn, records } = latestHarnessTurnRef.current
-      const completedEpisode =
-        lastCompletedTurn?.episode ??
-        [...records].reverse().find((r) => r.status === 'success' && r.result?.ok)?.episode
+      const completedEpisode = lastCompletedTurn?.episode
       if (completedEpisode === undefined) {
         preTurnDocumentRef.current = null
         return
@@ -4546,12 +4725,13 @@ function WorkspaceShell({
 
   const handleRequestRevertEpisode = useCallback(
     (episode: string) => {
-      const preview = previewEpisodeRevert(episode)
+      const targetEpisodes = harness.instructionEpisodes?.[episode] ?? [episode]
+      const preview = previewEpisodesRevert(targetEpisodes)
       if (!preview.canRevert) {
         setWorkbenchToast({ text: preview.message ?? '该轮次操作已撤回或不存在有效变更' })
         return
       }
-      const result = revertEpisode(episode)
+      const result = revertEpisodes(targetEpisodes)
       if (!result.ok) {
         setWorkbenchToast({ text: result.message ?? '撤回失败' })
         return
@@ -4568,7 +4748,7 @@ function WorkspaceShell({
         },
       })
     },
-    [previewEpisodeRevert, redo, revertEpisode],
+    [harness.instructionEpisodes, previewEpisodesRevert, redo, revertEpisodes],
   )
 
   const handleReceiptRevert = useCallback(
@@ -4577,8 +4757,9 @@ function WorkspaceShell({
       setHoveredReceiptDeletedBox(null)
       setHoverHighlight(null)
       setActiveReceipt(null)
-      const preview = previewEpisodeRevert(episode)
-      const result = revertEpisode(episode)
+      const targetEpisodes = harness.instructionEpisodes?.[episode] ?? [episode]
+      const preview = previewEpisodesRevert(targetEpisodes)
+      const result = revertEpisodes(targetEpisodes)
       if (!result.ok) {
         setWorkbenchToast({ text: result.message ?? '该轮次操作已撤回或不存在有效变更' })
         return
@@ -4597,7 +4778,14 @@ function WorkspaceShell({
         },
       })
     },
-    [clearGlowTimer, previewEpisodeRevert, redo, revertEpisode, setHoverHighlight],
+    [
+      clearGlowTimer,
+      harness.instructionEpisodes,
+      previewEpisodesRevert,
+      redo,
+      revertEpisodes,
+      setHoverHighlight,
+    ],
   )
 
   const handleReceiptDismiss = useCallback(() => {
@@ -4658,6 +4846,97 @@ function WorkspaceShell({
     setCopiedShareLink(true)
     window.setTimeout(() => setCopiedShareLink(false), 1800)
   }
+
+  const guardCanvasSwitch = useCallback(
+    (label: string, run: () => void) => {
+      if (harness.busy) {
+        setPendingBusySwitch({
+          label,
+          run,
+          turnId: harness.activeTurnId ?? null,
+          episode: harness.activeEpisode ?? null,
+        })
+        return
+      }
+      run()
+    },
+    [harness.activeEpisode, harness.activeTurnId, harness.busy],
+  )
+
+  const guardedImportCanvasFile = useCallback(
+    (file: File) => {
+      guardCanvasSwitch(`导入「${file.name}」并切换画布`, () => {
+        onImportCanvasFile(file)
+      })
+    },
+    [guardCanvasSwitch, onImportCanvasFile],
+  )
+
+  const busySwitchEpisodes = useMemo<readonly string[]>(() => {
+    if (pendingBusySwitch === null) return []
+    let ep: string | undefined
+    if (
+      harness.activeEpisode !== null &&
+      harness.activeEpisode !== undefined &&
+      (pendingBusySwitch.turnId === null || harness.activeTurnId === pendingBusySwitch.turnId)
+    ) {
+      ep = harness.activeEpisode
+    } else if (pendingBusySwitch.episode !== null) {
+      ep = pendingBusySwitch.episode
+    } else if (
+      pendingBusySwitch.turnId !== null &&
+      harness.lastCompletedTurn?.turnId === pendingBusySwitch.turnId
+    ) {
+      ep = harness.lastCompletedTurn.episode
+    } else if (pendingBusySwitch.turnId !== null) {
+      ep = harness.records.find((record) => record.turnId === pendingBusySwitch.turnId)?.episode
+    }
+    if (ep === undefined) return []
+    return harness.instructionEpisodes?.[ep] ?? [ep]
+  }, [
+    harness.activeEpisode,
+    harness.activeTurnId,
+    harness.instructionEpisodes,
+    harness.lastCompletedTurn,
+    harness.records,
+    pendingBusySwitch,
+  ])
+
+  const busySwitchCommittedTxCount = useMemo(() => {
+    if (busySwitchEpisodes.length === 0) return 0
+    const epSet = new Set(busySwitchEpisodes)
+    return resolveActiveTransactions(snapshot.transactions).filter(
+      (tx) => tx.episode !== undefined && epSet.has(tx.episode),
+    ).length
+  }, [busySwitchEpisodes, snapshot.transactions])
+
+  const busySwitchRevertPreview = useMemo(
+    () => (busySwitchEpisodes.length > 0 ? previewEpisodesRevert(busySwitchEpisodes) : null),
+    [busySwitchEpisodes, previewEpisodesRevert],
+  )
+
+  const handleBusySwitchStay = useCallback(() => {
+    setPendingBusySwitch(null)
+  }, [])
+
+  const handleBusySwitchStopAndKeep = useCallback(() => {
+    const pending = pendingBusySwitch
+    if (pending === null) return
+    setPendingBusySwitch(null)
+    harness.detachForSwitch?.('切换画布，生成已中断')
+    pending.run()
+  }, [harness, pendingBusySwitch])
+
+  const handleBusySwitchStopAndRevert = useCallback(() => {
+    const pending = pendingBusySwitch
+    if (pending === null) return
+    setPendingBusySwitch(null)
+    harness.detachForSwitch?.('切换画布，生成已中断并已撤回本轮改动')
+    if (busySwitchEpisodes.length > 0) {
+      revertEpisodes(busySwitchEpisodes)
+    }
+    pending.run()
+  }, [busySwitchEpisodes, harness, pendingBusySwitch, revertEpisodes])
 
   /**
    * 实时判定某张画布是否为未编辑过的可丢弃空白草稿（顶栏与侧栏共用同一实时快照、对话与队列检查）。
@@ -4765,6 +5044,7 @@ function WorkspaceShell({
     resetEditorState()
     setAuditElementFilter(null)
     setConversationKey((key) => key + 1)
+    harness.detachForSwitch?.()
     store.reset(next.document)
     hydrateStoreTransactions(store, next.transactions ?? [])
     setView('canvas')
@@ -4779,7 +5059,7 @@ function WorkspaceShell({
    * 关闭 / 删除画布。顶栏「删除当前画布」关的是当前画布;列表菜单「删除」可以删任意一张(issue #154):
    * 删的不是当前画布时只把它移出列表,其它画布与当前视图都不变。
    */
-  const doCloseCanvas = (canvasId?: string) => {
+  const executeCloseCanvas = (canvasId?: string) => {
     const closing =
       canvasId === undefined ? activeSession : sessions.find((session) => session.id === canvasId)
     if (closing === undefined) return
@@ -4793,6 +5073,7 @@ function WorkspaceShell({
       }))
       return
     }
+    harness.detachForSwitch?.()
     const destinationList = effectiveSessionsForDestination(closing.id)
     // 关闭之后切到剩余实质画布里的第一个(列表里紧挨着的下一张),与菜单项、确认弹窗里点名的去向一致
     const next = destinationList.find((session) => session.id !== closing.id)
@@ -4833,6 +5114,18 @@ function WorkspaceShell({
     setView('canvas')
   }
 
+  const doCloseCanvas = (canvasId?: string) => {
+    const closing =
+      canvasId === undefined ? activeSession : sessions.find((session) => session.id === canvasId)
+    if (closing === undefined) return
+    setConfirmCloseCanvasOpen(false)
+    if (closing.id === activeId) {
+      guardCanvasSwitch(`删除「${closing.title}」`, () => executeCloseCanvas(closing.id))
+      return
+    }
+    executeCloseCanvas(closing.id)
+  }
+
   /** 列表菜单「删除」:确认弹窗里点击「删除画布」之后执行 */
   const doDeleteCanvas = (canvasId: string) => {
     setDeleteCanvasId(null)
@@ -4840,9 +5133,10 @@ function WorkspaceShell({
   }
 
   /** 列表菜单「复制」:复制画布、元素与对话记录,然后切到副本(issue #154) */
-  const duplicateCanvas = (canvasId: string) => {
+  const executeDuplicateCanvas = (canvasId: string) => {
     const source = sessions.find((session) => session.id === canvasId)
     if (source === undefined) return
+    harness.detachForSwitch?.()
     const currentSnap = store.getSnapshot()
     // 复制的是当前画布时以 store 里的最新内容为准
     const origin =
@@ -4854,7 +5148,7 @@ function WorkspaceShell({
           }
         : source
     const copy = duplicateCanvasSession(origin, sessions)
-    // 只带走已落盘的对话记录;待发送的指令不带过去,副本一打开就替用户把指令发出去
+    // 只带走已持久化保存的对话记录;待发送的指令不带过去,副本一打开就替用户把指令发出去
     const copiedLocally = copyCanvasAgentSession(origin.id, copy.id)
     if (!copiedLocally && autoSyncRemotePersistence) {
       void copyRemoteAgentEvents(origin.id, copy.id)
@@ -4891,7 +5185,13 @@ function WorkspaceShell({
     onNotify({ kind: 'ok', text: `已复制为「${copy.title}」` })
   }
 
-  const doNewCanvas = () => {
+  const duplicateCanvas = (canvasId: string) => {
+    const source = sessions.find((session) => session.id === canvasId)
+    if (source === undefined) return
+    guardCanvasSwitch(`复制「${source.title}」并切换到副本`, () => executeDuplicateCanvas(canvasId))
+  }
+
+  const executeNewCanvas = () => {
     const currentSnap = store.getSnapshot()
     const flushedCurrent =
       activeSession !== undefined
@@ -4923,6 +5223,7 @@ function WorkspaceShell({
       return
     }
 
+    harness.detachForSwitch?.()
     onSavePromptQueue(activeId, canvasPrompts)
     // 使用函数式更新器在最新 prev.sessions 上 flush / prune / append，避免覆盖并发合并的远端画布
     const baseSession = createCanvasSession(nextUntitledCanvasTitle(sessions))
@@ -4964,14 +5265,27 @@ function WorkspaceShell({
     setView('canvas')
   }
 
+  const doNewCanvas = () => {
+    if (
+      !harness.busy &&
+      activeSession !== undefined &&
+      isLiveDisposableBlankSession(activeSession.id)
+    ) {
+      executeNewCanvas()
+      return
+    }
+    guardCanvasSwitch('新建画布', () => executeNewCanvas())
+  }
+
   const handleNewCanvas = () => {
     doNewCanvas()
   }
 
-  const switchCanvas = (id: string) => {
+  const executeSwitchCanvas = (id: string) => {
     if (id === activeId) return
     const target = sessions.find((session) => session.id === id)
     if (!target) return
+    harness.detachForSwitch?.()
     setConversationKey((key) => key + 1)
     onSavePromptQueue(activeId, canvasPrompts)
     setCanvasPrompts(loadCanvasPromptQueue(id))
@@ -5004,6 +5318,13 @@ function WorkspaceShell({
     store.reset(target.document)
     hydrateStoreTransactions(store, target.transactions ?? [])
     setView('canvas')
+  }
+
+  const switchCanvas = (id: string) => {
+    if (id === activeId) return
+    const target = sessions.find((session) => session.id === id)
+    if (!target) return
+    guardCanvasSwitch(`切换到「${target.title}」`, () => executeSwitchCanvas(id))
   }
 
   /** 重命名一张画布(顶栏标题或列表菜单):名称与另一张画布重复时提示原因并保留原名称 */
@@ -5308,62 +5629,68 @@ function WorkspaceShell({
 
       if (target === 'new-canvas') {
         const nextTitle = suggestedTitle?.trim() || nextUntitledCanvasTitle(sessions)
-        const session = createCanvasSession(nextTitle)
-        const currentSnap = store.getSnapshot()
-        onSavePromptQueue(activeId, canvasPrompts)
-        clearCanvasPromptQueue(session.id)
-        store.reset(session.document)
-        store.applyTransaction(buildUserCreateTransaction(nextElements, undefined, activeActorId))
-        store.setSelection(createdNodeIds)
-        const newSnap = store.getSnapshot()
-        const hydratedNew = {
-          ...session,
-          document: withDocumentTitle(newSnap.document, nextTitle),
-          transactions: newSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
-        }
-        activeIdRef.current = hydratedNew.id
-        setSessionState((prev) => {
-          const flushed = prev.sessions.map((item) =>
-            item.id === prev.activeId
-              ? {
-                  ...item,
-                  document: withDocumentTitle(currentSnap.document, item.title),
-                  transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
-                }
-              : item,
-          )
-          const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
-            { sessions: [...flushed, hydratedNew], activeId: hydratedNew.id },
-            hydratedNew.id,
-          )
-          for (const removedId of removedIds) {
-            cleanupPrunedDraftRecords(
-              removedId,
-              remoteKnownIdsRef.current,
-              autoSyncRemotePersistence,
-            )
+        setMermaidStudioOpen(false)
+        guardCanvasSwitch(`新建 Mermaid 画布「${nextTitle}」`, () => {
+          harness.detachForSwitch?.()
+          const session = createCanvasSession(nextTitle)
+          const currentSnap = store.getSnapshot()
+          onSavePromptQueue(activeId, canvasPrompts)
+          clearCanvasPromptQueue(session.id)
+          store.reset(session.document)
+          store.applyTransaction(buildUserCreateTransaction(nextElements, undefined, activeActorId))
+          store.setSelection(createdNodeIds)
+          const newSnap = store.getSnapshot()
+          const hydratedNew = {
+            ...session,
+            document: withDocumentTitle(newSnap.document, nextTitle),
+            transactions: newSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
           }
-          return nextState
+          activeIdRef.current = hydratedNew.id
+          setSessionState((prev) => {
+            const flushed = prev.sessions.map((item) =>
+              item.id === prev.activeId
+                ? {
+                    ...item,
+                    document: withDocumentTitle(currentSnap.document, item.title),
+                    transactions: currentSnap.transactions.slice(-MAX_SESSION_TRANSACTIONS),
+                  }
+                : item,
+            )
+            const { nextState, removedIds } = pruneAndCollectRemovedEmptySessions(
+              { sessions: [...flushed, hydratedNew], activeId: hydratedNew.id },
+              hydratedNew.id,
+            )
+            for (const removedId of removedIds) {
+              cleanupPrunedDraftRecords(
+                removedId,
+                remoteKnownIdsRef.current,
+                autoSyncRemotePersistence,
+              )
+            }
+            return nextState
+          })
+          setConversationKey((key) => key + 1)
+          setCanvasPrompts([])
+          onMentionedIdsChange([])
+          resetEditorState()
+          setAuditElementFilter(null)
+          setView('canvas')
+          onRequestViewportFit()
+          onNotify({
+            kind: 'ok',
+            text: `已在新画布中从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线`,
+          })
         })
-        setConversationKey((key) => key + 1)
-        setCanvasPrompts([])
-        onMentionedIdsChange([])
-        resetEditorState()
-        setAuditElementFilter(null)
-        setView('canvas')
-      } else {
-        store.applyTransaction(buildUserCreateTransaction(nextElements, undefined, activeActorId))
-        store.setSelection(createdNodeIds)
+        return
       }
 
+      store.applyTransaction(buildUserCreateTransaction(nextElements, undefined, activeActorId))
+      store.setSelection(createdNodeIds)
       setMermaidStudioOpen(false)
       onRequestViewportFit()
       onNotify({
         kind: 'ok',
-        text:
-          target === 'new-canvas'
-            ? `已在新画布中从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线`
-            : `已从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线（可按 Ctrl/Cmd+Z 单步撤销）`,
+        text: `已从 Mermaid 生成 ${createdNodeIds.length} 个节点与 ${createdConnectorCount} 条连线（可按 Ctrl/Cmd+Z 单步撤销）`,
       })
     },
     [
@@ -5372,6 +5699,8 @@ function WorkspaceShell({
       activeIdRef,
       autoSyncRemotePersistence,
       canvasPrompts,
+      guardCanvasSwitch,
+      harness,
       onMentionedIdsChange,
       onNotify,
       onRequestViewportFit,
@@ -5731,7 +6060,7 @@ function WorkspaceShell({
         openRightTab('audit')
       }}
       onOpenCommandPalette={() => setCommandOpen(true)}
-      onImportCanvasFile={onImportCanvasFile}
+      onImportCanvasFile={guardedImportCanvasFile}
       activeView={view}
       rightTab={rightTab}
       rightCollapsed={rightCollapsed}
@@ -5766,6 +6095,17 @@ function WorkspaceShell({
   })
   return (
     <>
+      {pendingBusySwitch !== null && (
+        <BusyCanvasSwitchDialog
+          targetLabel={pendingBusySwitch.label}
+          committedTxCount={busySwitchCommittedTxCount}
+          canRevert={busySwitchRevertPreview?.canRevert === true}
+          onStay={handleBusySwitchStay}
+          onStopAndKeep={handleBusySwitchStopAndKeep}
+          onStopAndRevert={handleBusySwitchStopAndRevert}
+        />
+      )}
+
       {confirmCloseCanvasOpen && (
         <ConfirmDialog
           titleId="confirm-close-canvas-title"
@@ -6111,7 +6451,7 @@ function WorkspaceShell({
               onCustomModelChange={(customModel) => updateWorkbenchPrefs({ customModel })}
               mentionableElements={mentionableElements}
               onMentionedIdsChange={onMentionedIdsChange}
-              onImportCanvasFile={onImportCanvasFile}
+              onImportCanvasFile={guardedImportCanvasFile}
               onOpenMermaidStudio={openMermaidStudio}
               onOpenProviderSettings={onOpenProviderSettings}
               elementLabels={elementLabels}
@@ -6151,7 +6491,7 @@ function WorkspaceShell({
               onMentionedIdsChange={onMentionedIdsChange}
               onActiveContextRefsChange={updateRefs}
               onHoverHighlight={basePanelDeps.onHighlight}
-              onImportCanvasFile={onImportCanvasFile}
+              onImportCanvasFile={guardedImportCanvasFile}
               onOpenMermaidStudio={openMermaidStudio}
               templates={TEMPLATES}
               onUseTemplate={(templateId) => handleUseTemplate(templateId as TemplateId)}
@@ -6619,7 +6959,7 @@ function WorkspaceShell({
                 onTransientHighlight={handleTransientHighlight}
                 onTransientFocus={handleTransientFocus}
                 onTransientBlur={clearFocusHighlight}
-                onImportCanvasFile={onImportCanvasFile}
+                onImportCanvasFile={guardedImportCanvasFile}
                 onOpenMermaidStudio={openMermaidStudio}
                 onOpenProviderSettings={onOpenProviderSettings}
                 onFocusCommandBar={focusCommandBar}

@@ -15,7 +15,7 @@ import type {
   ConnectorElement,
   ConnectorElementStyle,
 } from '../../shared/element'
-import { computeConnectorEndpoints, resolveConnectorSide } from '../../shared/geometry'
+import { computeConnectorEndpoints, resolveConnectorSides } from '../../shared/geometry'
 import { createId } from '../../shared/id'
 import { createHlc } from '../../shared/transaction'
 import type {
@@ -123,13 +123,6 @@ function invalid(call: ToolCall, issue: SchemaIssue): ToolExecutionFailure {
     code: 'invalid_params',
     message: issue.message,
     path: issue.path,
-  }
-}
-
-function elementCenter(element: CanvasElement): { readonly x: number; readonly y: number } {
-  return {
-    x: element.position.x + element.size.width / 2,
-    y: element.position.y + element.size.height / 2,
   }
 }
 
@@ -367,8 +360,10 @@ function validateAndPlan(
     }
     existingSignatures.add(signature)
 
-    const defaultFromAnchor = resolveConnectorSide(fromElement, 'auto', elementCenter(toElement))
-    const defaultToAnchor = resolveConnectorSide(toElement, 'auto', elementCenter(fromElement))
+    const { fromSide: defaultFromAnchor, toSide: defaultToAnchor } = resolveConnectorSides(
+      fromElement,
+      toElement,
+    )
     const parsedFromAnchor = parseAnchor(
       item.fromAnchor,
       `${basePath}/fromAnchor`,

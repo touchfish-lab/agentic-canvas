@@ -1,4 +1,4 @@
-import { editScope } from '../agent/quality/edit-scope'
+import { editScope, identifyProtectedMentionIds } from '../agent/quality/edit-scope'
 import { elementTitle, elementTypeName } from '../canvas/elementDisplayName'
 import type { CanvasDocument, CanvasElement } from '../shared/element'
 import type {
@@ -12,10 +12,18 @@ import type { AttributedTransaction } from '../shared/transaction'
 import { checkLocalPositions } from './insights/localNotes'
 import { expandDeletedIds } from './delete-plan'
 
-/** 本轮用户授权与本轮成功创建的草稿，均由应用维护。 */
+export interface MentionScopeOptions {
+  /** 重试轮次继承前次尝试已新建的草稿元素 ID，允许继续编辑或清理。 */
+  readonly initialDraftIds?: readonly string[]
+  /** 指令显式要求保护的元素 ID，即使在非受限全图模式下也禁止修改或删除。 */
+  readonly protectedIds?: readonly string[]
+}
+
+/** 本轮用户授权、受保护目标与本轮成功创建的草稿，均由应用维护。 */
 export interface MentionScope {
   readonly mentionedIds: ReadonlySet<string>
   readonly draftIds: Set<string>
+  readonly protectedIds: ReadonlySet<string>
   readonly noteAnchors: Map<string, string>
   readonly restricted: boolean
 }
@@ -24,14 +32,28 @@ export type ScopedToolExecutionContext = ToolExecutionContext & {
   readonly mentionScope?: MentionScope
 }
 
-export function createMentionScope(prompt: string, mentionedIds: readonly string[]): MentionScope {
-  const ids = new Set(mentionedIds.filter((id) => id.trim() !== ''))
+export function createMentionScope(
+  prompt: string,
+  mentionedIds: readonly string[],
+  options: MentionScopeOptions = {},
+): MentionScope {
+  const cleanIds = mentionedIds.filter((id) => id.trim() !== '')
+  const rawProtected =
+    options.protectedIds !== undefined
+      ? options.protectedIds
+      : identifyProtectedMentionIds(prompt, cleanIds)
+  const protectedIds = new Set(rawProtected.filter((id) => id.trim() !== ''))
+  const editableIds = new Set(cleanIds.filter((id) => !protectedIds.has(id)))
+  const draftIds = new Set(
+    (options.initialDraftIds ?? []).filter((id) => id.trim() !== '' && !protectedIds.has(id)),
+  )
   const limited = editScope(prompt) !== 'unrestricted'
   return {
-    mentionedIds: ids,
-    draftIds: new Set(),
+    mentionedIds: editableIds,
+    draftIds,
+    protectedIds,
     noteAnchors: new Map(),
-    restricted: ids.size > 0 && limited,
+    restricted: editableIds.size > 0 && limited,
   }
 }
 
@@ -65,17 +87,35 @@ export function checkMentionPlan(
   doc: CanvasDocument,
   scope: MentionScope,
 ): string | undefined {
-  const allowed = new Set([
-    ...scope.mentionedIds,
-    ...scope.draftIds,
-    ...plan.creates.map((c) => c.id),
-  ])
   const touched = new Set(plan.updates.map((update) => update.id))
   const deletes = expandDeletedIds(
     doc.elements,
     plan.deletes.map((item) => item.id),
   )
   for (const id of deletes) touched.add(id)
+
+  // 受保护元素在全图与局部模式下均禁止修改或删除（含级联删除）。
+  if (scope.protectedIds.size > 0) {
+    const violatedProtected = [...touched].filter((id) => scope.protectedIds.has(id))
+    if (violatedProtected.length > 0) {
+      const names = violatedProtected.map((id) =>
+        doc.elements[id] ? nameOf(doc.elements[id]) : id,
+      )
+      return (
+        '操作涉及受保护元素「' +
+        names.join('、') +
+        '」，整批未写入。请保持受保护元素不变，仅调整其余元素。'
+      )
+    }
+  }
+
+  if (!scope.restricted) return undefined
+
+  const allowed = new Set([
+    ...scope.mentionedIds,
+    ...scope.draftIds,
+    ...plan.creates.map((c) => c.id),
+  ])
   for (const item of plan.creates) {
     if (item.type === 'scene' || item.data?.sceneId)
       return '局部编辑无法新建或重排整幅场景，未写入。请只更新提及节点或补充附注。'
@@ -105,8 +145,12 @@ export function mentionReceipt(
 ) {
   const changed = new Set([...result.affectedIds, ...appliedIds])
   for (const operation of result.transaction?.operations ?? []) {
-    if (operation.kind === 'create') scope.draftIds.add(String(operation.element.id))
-    else changed.add(operation.elementId)
+    if (operation.kind === 'create') {
+      const createdId = String(operation.element.id)
+      if (!scope.protectedIds.has(createdId)) scope.draftIds.add(createdId)
+    } else {
+      changed.add(operation.elementId)
+    }
   }
   const actualNonMentionedIds = [...changed].filter(
     (id) => before.elements[id] && !scope.mentionedIds.has(id) && !scope.draftIds.has(id),

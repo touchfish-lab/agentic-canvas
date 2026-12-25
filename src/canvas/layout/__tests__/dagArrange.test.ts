@@ -13,6 +13,7 @@ import type {
 import {
   FLOW_LAYER_GAP,
   FLOW_NODE_GAP,
+  computeConnectorAnchorUpdates,
   computeFlowLayoutUpdates,
   type FlowArrangeDirection,
   type FlowLayoutUpdate,
@@ -275,5 +276,44 @@ describe('computeFlowLayoutUpdates 流向分层（#295）', () => {
     const edges = nodes.map((node, i) => connector(node.id, String((i + 1) % nodes.length)))
     const { placed } = layout(nodes, edges, 'LR')
     expect(placed.get('9999')!.x - placed.get('0')!.x).toBe(9999 * (80 + FLOW_LAYER_GAP))
+  })
+
+  it('computeConnectorAnchorUpdates 仅刷新过期显式锚点并同步更新投影包围盒，保留 auto 锚点', () => {
+    const decision = {
+      ...shape('d', 566, 1871, 242, 116),
+      shapeKind: 'diamond' as const,
+    }
+    const target = shape('t', 693.5, 2043, 272, 46)
+    const staleEdge: ConnectorElement = {
+      ...connector('d', 't'),
+      id: 'edge-stale',
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      position: { x: 736, y: 2563 },
+      size: { width: 10, height: 10 },
+    }
+    const autoEdge: ConnectorElement = {
+      ...connector('d', 't'),
+      id: 'edge-auto',
+      fromAnchor: 'auto',
+      toAnchor: 'auto',
+    }
+    const elements = {
+      d: decision,
+      t: target,
+      'edge-stale': staleEdge,
+      'edge-auto': autoEdge,
+    }
+    const updates = computeConnectorAnchorUpdates(elements, new Set(['d', 't']), 'TB')
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).toEqual({
+      elementId: 'edge-stale',
+      patch: {
+        fromAnchor: 'bottom',
+        toAnchor: 'top',
+        position: { x: 687, y: 1987 },
+        size: { width: 142.5, height: 56 },
+      },
+    })
   })
 })

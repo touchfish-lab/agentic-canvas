@@ -1,9 +1,11 @@
 /** ProviderRuntime:工具循环、resume 配对与多轮消息。 */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { AgentEvent, RuntimeDeps } from '../../../../shared/agent-runtime'
 import type { ToolCall, ToolExecutionResult } from '../../../../shared/tool-protocol'
-import { ProviderRuntime } from '../runtime'
+import { planStep } from '../../step-planner'
+import { LIVE_STEER_PREFIX, ProviderRuntime, RETRY_CONTINUE_CUE } from '../runtime'
+import { OpenAICompatibleAdapter } from '../openai'
 import { ProviderRequestError } from '../errors'
 import type { ProviderAdapter, ProviderStreamRequest } from '../types'
 
@@ -385,5 +387,411 @@ describe('ProviderRuntime', () => {
     expect(sawAborted).toBe(true)
     const error = events.find((event) => event.kind === 'error')
     expect(error?.kind === 'error' ? error.error.code : undefined).toBe('aborted')
+  })
+
+  it('上游 TimeoutError 或非本轮 signal 触发的 AbortError 归类为可重试 provider_error', async () => {
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      stream() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                throw Object.assign(new Error('Upstream timed out'), { name: 'TimeoutError' })
+              },
+            }
+          },
+        }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const controller = new AbortController()
+    runtime.setAbortSignal(controller.signal)
+
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({ message: '你好' })) {
+      events.push(event)
+    }
+
+    const error = events.find((event) => event.kind === 'error')
+    expect(error?.kind).toBe('error')
+    if (error?.kind === 'error') {
+      expect(error.error.code).toBe('provider_error')
+      expect(error.error.retryable).toBe(true)
+    }
+  })
+
+  it('250ms 瞬态重试等待可被 AbortSignal 立即中断且不发起二次请求', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      const controller = new AbortController()
+      const adapter: ProviderAdapter = {
+        id: 'openai-compatible',
+        stream() {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                next: async () => {
+                  calls += 1
+                  throw new ProviderRequestError('HTTP 503', 503, 'service unavailable')
+                },
+              }
+            },
+          }
+        },
+      }
+      const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+      runtime.setAbortSignal(controller.signal)
+      runtime.beginTurn({ message: '测试瞬态中断' })
+      await runtime.prepareStep(planStep)
+
+      const eventsPromise = (async () => {
+        const list = []
+        for await (const event of runtime.streamStep()) list.push(event)
+        return list
+      })()
+
+      // 让首轮 503 进入 250ms 等待后立刻在 10ms 处取消
+      await vi.advanceTimersByTimeAsync(10)
+      controller.abort()
+      const events = await eventsPromise
+
+      expect(calls).toBe(1)
+      expect(events.some((e) => e.kind === 'error' && e.error.code === 'aborted')).toBe(true)
+      runtime.endTurn()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('旧轮中止后新轮可接管 beginTurn，且旧轮延迟调用 endTurn(oldEpisode) 不影响新轮', () => {
+    const adapter = new FakeAdapter()
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const oldController = new AbortController()
+    runtime.setAbortSignal(oldController.signal)
+    const oldEpisode = runtime.beginTurn({ message: '旧轮' })
+    oldController.abort()
+
+    const newController = new AbortController()
+    runtime.setAbortSignal(newController.signal)
+    const newEpisode = runtime.beginTurn({ message: '新轮' })
+    expect(newEpisode).not.toBe(oldEpisode)
+
+    // 旧轮迟到收尾：按身份校验被忽略，不能释放新轮 active，也不擦除新轮 signal
+    runtime.endTurn(oldEpisode)
+    runtime.clearAbortSignal(oldController.signal)
+    expect(() => runtime.beginTurn({ message: '非法第三轮' })).toThrow('上一轮 Agent 仍在执行')
+
+    runtime.endTurn(newEpisode)
+    runtime.clearAbortSignal(newController.signal)
+  })
+
+  it('isRetry: true 避免重复追加 user，支持部分工具结果续跑与实时纠偏融合', async () => {
+    const requests: ProviderStreamRequest[] = []
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        requests.push({ ...request, messages: [...request.messages] })
+        yield { kind: 'text-delta' as const, text: '已续跑' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+
+    // 1. 尾端是相同原 user：直接复用不重复
+    for await (const _e of runtime.converse({
+      message: '画流程图',
+      isRetry: true,
+      history: [{ role: 'user', content: '画流程图' }],
+    })) {
+      void _e
+    }
+    expect(requests[0]?.messages).toEqual([{ role: 'user', content: '画流程图' }])
+
+    // 2. 已有部分工具结果：追加续跑提示，不重复原指令
+    for await (const _e of runtime.converse({
+      message: '画流程图',
+      isRetry: true,
+      history: [
+        { role: 'user', content: '画流程图' },
+        { role: 'assistant', content: '', toolCalls: [toolCall] },
+        { role: 'tool', toolCallId: 'call-1', content: '已创建 1 个元素' },
+      ],
+    })) {
+      void _e
+    }
+    expect(requests[1]?.messages.at(-1)).toEqual({ role: 'user', content: RETRY_CONTINUE_CUE })
+
+    // 3. 尾端是实时纠偏：融合续跑提示而不重复原指令也不产生相邻 user
+    for await (const _e of runtime.converse({
+      message: '画流程图',
+      isRetry: true,
+      history: [
+        { role: 'user', content: '画流程图' },
+        { role: 'assistant', content: '', toolCalls: [toolCall] },
+        { role: 'tool', toolCallId: 'call-1', content: '已创建 1 个元素' },
+        { role: 'user', content: `${LIVE_STEER_PREFIX} 改成浅蓝配色` },
+      ],
+    })) {
+      void _e
+    }
+    const thirdMessages = requests[2]?.messages ?? []
+    expect(thirdMessages.filter((m) => m.role === 'user')).toHaveLength(2)
+    expect(thirdMessages.at(-1)?.content).toContain('改成浅蓝配色')
+    expect(thirdMessages.at(-1)?.content).toContain(RETRY_CONTINUE_CUE)
+  })
+
+  it('OpenAICompatibleAdapter 合并相邻 user 消息（含纯文本与图片块）防止严格交替 400', async () => {
+    const payloads: Array<{ messages: Array<{ role: string; content: unknown }> }> = []
+    const adapter = new OpenAICompatibleAdapter({
+      fetchImpl: async (_url, init) => {
+        payloads.push(
+          JSON.parse(String(init.body)) as { messages: Array<{ role: string; content: unknown }> },
+        )
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream' },
+          },
+        )
+      },
+    })
+
+    for await (const _e of adapter.stream({
+      model: 'deepseek-reasoner',
+      tools: [],
+      messages: [
+        { role: 'user', content: '原始指令' },
+        {
+          role: 'user',
+          content: '[画布操作] 用户撤销了一次操作',
+          images: [{ mediaType: 'image/png', data: 'AAAA' }],
+        },
+        { role: 'user', content: '[实时纠偏] 保留标题' },
+      ],
+    })) {
+      void _e
+    }
+
+    expect(payloads).toHaveLength(1)
+    expect(payloads[0]!.messages).toHaveLength(1)
+    expect(payloads[0]!.messages[0]!.role).toBe('user')
+    const blocks = payloads[0]!.messages[0]!.content as Array<{ type: string; text?: string }>
+    expect(Array.isArray(blocks)).toBe(true)
+    expect(blocks.some((b) => b.type === 'image_url')).toBe(true)
+    expect(blocks.some((b) => b.type === 'text' && b.text?.includes('原始指令'))).toBe(true)
+    expect(blocks.some((b) => b.type === 'text' && b.text?.includes('保留标题'))).toBe(true)
+  })
+
+  it('二次 overflow 丢弃旧历史降级时发出的 compaction 事件携带 durable: false', async () => {
+    let calls = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream() {
+        calls += 1
+        if (calls <= 2) {
+          throw new ProviderRequestError('HTTP 400', 400, 'context_length_exceeded')
+        }
+        yield { kind: 'text-delta' as const, text: '降级恢复成功' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+    const events: AgentEvent[] = []
+    for await (const event of runtime.converse({
+      message: '当前任务',
+      history: [
+        { role: 'user', content: '旧问题' },
+        { role: 'assistant', content: '旧回答' },
+      ],
+    })) {
+      events.push(event)
+    }
+
+    const compactions = events.filter((e) => e.kind === 'compaction')
+    expect(compactions.some((e) => e.kind === 'compaction' && e.durable === false)).toBe(true)
+    expect(events.at(-1)?.kind).toBe('turn-done')
+  })
+
+  it('isRetry: true 面对历史中已完成的无关旧轮时绝不丢弃新指令', async () => {
+    const requests: ProviderStreamRequest[] = []
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        requests.push({ ...request, messages: [...request.messages] })
+        yield { kind: 'text-delta' as const, text: '已切换主题' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+
+    for await (const _e of runtime.converse({
+      message: 'switch to dark theme',
+      isRetry: true,
+      history: [
+        { role: 'user', content: 'draw login flow' },
+        { role: 'assistant', content: 'done' },
+      ],
+    })) {
+      void _e
+    }
+    expect(requests[0]?.messages).toEqual([
+      { role: 'user', content: 'draw login flow' },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'switch to dark theme' },
+    ])
+
+    // 纯图片指令重试时正确复用带图片的原消息，不重复追加
+    const image = { mediaType: 'image/png' as const, data: 'AAAA' }
+    for await (const _e of runtime.converse({
+      message: '',
+      images: [image],
+      isRetry: true,
+      history: [
+        { role: 'user', content: '', images: [image] },
+        { role: 'assistant', content: '', toolCalls: [toolCall] },
+        { role: 'tool', toolCallId: 'call-1', content: 'ok' },
+      ],
+    })) {
+      void _e
+    }
+    expect(requests[1]?.messages.at(-1)).toEqual({ role: 'user', content: RETRY_CONTINUE_CUE })
+  })
+
+  it('旧轮中止被新轮接管后，延迟失败的旧轮正确归类为 aborted 且不篡改新轮状态（converse 与 streamStep）', async () => {
+    // 1. converse 路径接管竞态
+    let rejectTurn1!: (error: unknown) => void
+    let callIndex = 0
+    const converseAdapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      stream() {
+        callIndex += 1
+        const current = callIndex
+        if (current === 1) {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                next: () =>
+                  new Promise((_, reject) => {
+                    rejectTurn1 = reject
+                  }),
+              }
+            },
+          }
+        }
+        let done = false
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                if (done) return { value: undefined, done: true as const }
+                done = true
+                return {
+                  value: { kind: 'text-delta' as const, text: '第二轮成功' },
+                  done: false as const,
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+    const converseRuntime = new ProviderRuntime(converseAdapter, 'test-model', fakeRegistry())
+    const c1 = new AbortController()
+    converseRuntime.setAbortSignal(c1.signal)
+    const iter1 = converseRuntime.converse({ message: '第一轮' })[Symbol.asyncIterator]()
+    await iter1.next() // episode-started
+    await iter1.next() // request
+    const turn1Pending = iter1.next() // 挂起在 adapter.stream()
+
+    c1.abort()
+    const c2 = new AbortController()
+    converseRuntime.setAbortSignal(c2.signal)
+    const turn2Events: AgentEvent[] = []
+    for await (const evt of converseRuntime.converse({ message: '第二轮' })) {
+      turn2Events.push(evt)
+    }
+    expect(turn2Events.some((e) => e.kind === 'text-delta' && e.text === '第二轮成功')).toBe(true)
+
+    // 旧轮延迟抛出 AbortError：必须按捕获的 turnSignal 归类为 aborted，绝不误判为 provider_error
+    rejectTurn1(new DOMException('aborted', 'AbortError'))
+    const turn1Next = await turn1Pending
+    expect(turn1Next.value).toMatchObject({
+      kind: 'error',
+      error: { code: 'aborted', retryable: false },
+    })
+    await iter1.next() // turn-done
+
+    // 2. streamStep 路径接管竞态
+    let rejectStep1!: (error: unknown) => void
+    let stepCalls = 0
+    const stepAdapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      stream(request) {
+        stepCalls += 1
+        const current = stepCalls
+        if (current === 1) {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                next: () =>
+                  new Promise((_, reject) => {
+                    rejectStep1 = reject
+                  }),
+              }
+            },
+          }
+        }
+        let emitted = false
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                if (!emitted) {
+                  emitted = true
+                  return {
+                    value: {
+                      kind: 'text-delta' as const,
+                      text: `完成:${request.messages.at(-1)?.content ?? ''}`,
+                    },
+                    done: false as const,
+                  }
+                }
+                return { value: undefined, done: true as const }
+              },
+            }
+          },
+        }
+      },
+    }
+    const stepRuntime = new ProviderRuntime(stepAdapter, 'test-model', fakeRegistry())
+    const sc1 = new AbortController()
+    stepRuntime.setAbortSignal(sc1.signal)
+    stepRuntime.beginTurn({ message: '旧步' })
+    await stepRuntime.prepareStep(planStep)
+    const stepIter1 = stepRuntime.streamStep()[Symbol.asyncIterator]()
+    const step1Pending = stepIter1.next()
+
+    // 中止旧轮并立刻由新轮接管
+    sc1.abort()
+    const sc2 = new AbortController()
+    stepRuntime.setAbortSignal(sc2.signal)
+    const ep2 = stepRuntime.beginTurn({ message: '新步' })
+    await stepRuntime.prepareStep(planStep)
+
+    // 旧轮延迟抛出 503 瞬态错误：不得触发旧轮重试或覆盖新轮 preparedStep
+    rejectStep1(new ProviderRequestError('HTTP 503', 503, 'upstream unavailable'))
+    const step1Result = await step1Pending
+    expect(step1Result.value).toMatchObject({
+      kind: 'error',
+      error: { code: 'aborted', retryable: false },
+    })
+
+    const step2Events = []
+    for await (const evt of stepRuntime.streamStep()) step2Events.push(evt)
+    expect(step2Events.some((e) => e.kind === 'text-delta' && e.text === '完成:新步')).toBe(true)
+    stepRuntime.endTurn(ep2)
   })
 })

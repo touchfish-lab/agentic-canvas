@@ -11,6 +11,8 @@ export interface AgentSessionView {
   readonly episodes: readonly string[]
   readonly episodePrompts: Readonly<Record<string, string>>
   readonly episodeModels: Readonly<Record<string, string>>
+  /** 同一条用户指令及其重试尝试关联的全部 episode 列表，供按指令整组撤回使用。 */
+  readonly instructionEpisodes: Readonly<Record<string, readonly string[]>>
 }
 
 /** 单轮（episode）工具执行记录的折叠摘要数据（issue #197）。 */
@@ -371,15 +373,44 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
   const promptByTurn = new Map<string, string>()
   const modelByTurn = new Map<string, string>()
   const episodeByTurn = new Map<string, string>()
+  const instructionGroups: string[][] = []
+  let activeInstructionGroup: string[] | undefined
+  let lastInstructionPrompt: string | undefined
   // 恢复时可能为多个历史轮次补写终态。重试只属于最近一次真实尝试。
   const latestAttempt = [...events]
     .reverse()
     .find((event) => event.kind !== 'turn' && event.kind !== 'canvas')
 
+  const registerEpisode = (turnId: string, episode: string): void => {
+    if (!episodes.includes(episode)) episodes.push(episode)
+    episodeByTurn.set(turnId, episode)
+    if (activeInstructionGroup === undefined) {
+      activeInstructionGroup = []
+      instructionGroups.push(activeInstructionGroup)
+    }
+    if (!activeInstructionGroup.includes(episode)) {
+      activeInstructionGroup.push(episode)
+    }
+    // 重试轮次不重复记录 user 事件，继承所属原始指令的提示词，保证刷新后审计与标题连续。
+    const prompt = promptByTurn.get(turnId) ?? lastInstructionPrompt
+    if (prompt !== undefined && prompt !== '' && episodePrompts[episode] === undefined) {
+      episodePrompts[episode] = prompt
+    }
+    const model = modelByTurn.get(turnId)
+    if (model !== undefined && episodeModels[episode] === undefined) {
+      episodeModels[episode] = model
+    }
+  }
+
   for (const event of events) {
     switch (event.kind) {
       case 'user':
         promptByTurn.set(event.turnId, event.text)
+        if (event.isSteer !== true) {
+          lastInstructionPrompt = event.text
+          activeInstructionGroup = []
+          instructionGroups.push(activeInstructionGroup)
+        }
         entries.push({
           kind: 'user',
           id: event.id,
@@ -417,20 +448,11 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
           appliedTransactions: event.appliedTransactions,
         })
         break
-      case 'episode': {
-        if (!episodes.includes(event.episode)) episodes.push(event.episode)
-        episodeByTurn.set(event.turnId, event.episode)
-        const prompt = promptByTurn.get(event.turnId)
-        if (prompt !== undefined && prompt !== '') {
-          episodePrompts[event.episode] = prompt
-        }
-        const model = modelByTurn.get(event.turnId)
-        if (model !== undefined) {
-          episodeModels[event.episode] = model
-        }
+      case 'episode':
+        registerEpisode(event.turnId, event.episode)
         break
-      }
       case 'tool-call':
+        registerEpisode(event.turnId, event.episode)
         records.push({
           callId: event.call.callId,
           toolName: event.call.toolName,
@@ -521,7 +543,16 @@ export function deriveSessionView(events: readonly AgentSessionEvent[]): AgentSe
     records[index] = closeRunningRecords([record], '上次会话在工具返回结果前中断,未产生结果')[0]!
   }
 
-  return { entries, records, episodes, episodePrompts, episodeModels }
+  const instructionEpisodes: Record<string, readonly string[]> = {}
+  for (const group of instructionGroups) {
+    if (group.length === 0) continue
+    const frozenGroup = [...group]
+    for (const ep of frozenGroup) {
+      instructionEpisodes[ep] = frozenGroup
+    }
+  }
+
+  return { entries, records, episodes, episodePrompts, episodeModels, instructionEpisodes }
 }
 
 export { visibleReply } from '../session/visibleReply'

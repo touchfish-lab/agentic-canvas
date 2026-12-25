@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 import type { ShapeElement, ConnectorElement } from '../../shared/element'
 import { buildShapeElement, buildConnectorElement } from '../interactions/userTransactions'
 import { findConnectorAtPoint } from '../interactions/connectorEditing'
-import { routeEdge, crosses, overlaps } from '../layout/spatial'
+import { routeEdge, crosses, overlaps, segmentCrossesShape } from '../layout/spatial'
 import {
   connectorLabelBox,
   polylineMidpoint,
@@ -500,5 +500,306 @@ it('密集分层图中的直连与回边不穿过非端点节点且标签互不�
       link.id,
     ).toBe(false)
     labels.push(label)
+  }
+})
+
+function hasHairpin(points: readonly { x: number; y: number }[]) {
+  for (let i = 2; i < points.length; i++) {
+    const dx1 = points[i - 1]!.x - points[i - 2]!.x
+    const dy1 = points[i - 1]!.y - points[i - 2]!.y
+    const dx2 = points[i]!.x - points[i - 1]!.x
+    const dy2 = points[i]!.y - points[i - 1]!.y
+    if (Math.hypot(dx1, dy1) < 1e-6 || Math.hypot(dx2, dy2) < 1e-6) continue
+    if (Math.abs(dy1) < 1e-6 && Math.abs(dy2) < 1e-6 && dx1 * dx2 < 0) return true
+    if (Math.abs(dx1) < 1e-6 && Math.abs(dx2) < 1e-6 && dy1 * dy2 < 0) return true
+  }
+  return false
+}
+
+function manhattanLength(points: readonly { x: number; y: number }[]) {
+  let total = 0
+  for (let i = 1; i < points.length; i++) {
+    total += Math.abs(points[i]!.x - points[i - 1]!.x) + Math.abs(points[i]!.y - points[i - 1]!.y)
+  }
+  return total
+}
+
+function hasCollinearHorizontalOverlap(
+  a: readonly { x: number; y: number }[],
+  b: readonly { x: number; y: number }[],
+) {
+  for (let i = 1; i < a.length; i++) {
+    const ap = a[i - 1]!,
+      aq = a[i]!
+    if (Math.abs(ap.y - aq.y) > 1e-3) continue
+    for (let j = 1; j < b.length; j++) {
+      const bp = b[j - 1]!,
+        bq = b[j]!
+      if (Math.abs(bp.y - bq.y) > 1e-3 || Math.abs(ap.y - bp.y) > 1) continue
+      const lo = Math.max(Math.min(ap.x, aq.x), Math.min(bp.x, bq.x))
+      const hi = Math.min(Math.max(ap.x, aq.x), Math.max(bp.x, bq.x))
+      if (hi - lo > 4) return true
+    }
+  }
+  return false
+}
+
+it('47 元素生命周期画布三组反向锚点回归：零 180 度折返、跨轴分轨分离、不穿切菱形', () => {
+  // 还原 47 元素画布 Bug #1、Bug #2 与 Bug #3 的精确节点坐标与锚点
+  const diamond1: ShapeElement = {
+    ...card('el-1366b4f9', 566, 1871),
+    shapeKind: 'diamond',
+    size: { width: 242, height: 116 },
+    text: '满足发布标准吗？',
+  }
+  const passBox: ShapeElement = {
+    ...card('el-04d0143d', 408.5, 2043),
+    size: { width: 261, height: 46 },
+    text: '达标：发布上线',
+  }
+  const failBox: ShapeElement = {
+    ...card('el-cef6a192', 693.5, 2043),
+    size: { width: 272, height: 46 },
+    text: '未达标：补齐差距项',
+  }
+  const polishBox: ShapeElement = {
+    ...card('el-a669d426', 551, 2266),
+    size: { width: 272, height: 65 },
+    text: '打磨完善：性能优化',
+  }
+  const greenBox: ShapeElement = {
+    ...card('el-0cfd87f0', 439.5, 2387),
+    size: { width: 220, height: 46 },
+    text: '持续运营与指标监控',
+  }
+  const purpleBox: ShapeElement = {
+    ...card('el-50ac619c', 683.5, 2387),
+    size: { width: 251, height: 46 },
+    text: '新反馈进需求池，启动下一轮迭代',
+  }
+  const diamond2: ShapeElement = {
+    ...card('el-92783765', 554.5, 1465),
+    shapeKind: 'diamond',
+    size: { width: 265, height: 127 },
+    text: '测试与评审通过吗？',
+  }
+  const reworkBox: ShapeElement = {
+    ...card('el-5e57837f', 406.5, 1648),
+    size: { width: 265, height: 46 },
+    text: '不通过：回炉修',
+  }
+
+  const bug1Pass: ConnectorElement = {
+    ...buildConnectorElement(diamond1, passBox, 'bottom', 'top', '达标'),
+    id: 'el-9f5499e5',
+  }
+  const bug1Fail: ConnectorElement = {
+    ...buildConnectorElement(diamond1, failBox, 'right', 'left', '未达标'),
+    id: 'el-7639b343',
+  }
+  const bug2Green: ConnectorElement = {
+    ...buildConnectorElement(polishBox, greenBox, 'bottom', 'top'),
+    id: 'el-bb597df7',
+  }
+  const bug2Purple: ConnectorElement = {
+    ...buildConnectorElement(polishBox, purpleBox, 'right', 'left', '沉淀反馈，启动下一轮'),
+    id: 'el-f86907bf',
+    style: { strokeStyle: 'dashed', arrowEnd: true },
+  }
+  const bug3Rework: ConnectorElement = {
+    ...buildConnectorElement(diamond2, reworkBox, 'top', 'bottom', '不通过，回炉修'),
+    id: 'el-afaac361',
+  }
+
+  const nodes = [diamond1, passBox, failBox, polishBox, greenBox, purpleBox, diamond2, reworkBox]
+  const edges = [bug1Pass, bug1Fail, bug2Green, bug2Purple, bug3Rework]
+  const map = Object.fromEntries([...nodes, ...edges].map((item) => [item.id, item]))
+
+  const path1Pass = routeEdge(bug1Pass, map)
+  const path1Fail = routeEdge(bug1Fail, map)
+  const path2Green = routeEdge(bug2Green, map)
+  const path2Purple = routeEdge(bug2Purple, map)
+  const path3Rework = routeEdge(bug3Rework, map)
+
+  for (const path of [path1Pass, path1Fail, path2Green, path2Purple, path3Rework]) {
+    expect(hasHairpin(path)).toBe(false)
+    for (const node of nodes) {
+      expect(path.slice(1).some((p, i) => segmentCrossesShape(path[i]!, p, node))).toBe(false)
+    }
+  }
+  expect(hasCollinearHorizontalOverlap(path1Pass, path1Fail)).toBe(false)
+  expect(hasCollinearHorizontalOverlap(path2Green, path2Purple)).toBe(false)
+  expect(path3Rework[1]!.y).toBeLessThan(path3Rework[0]!.y)
+})
+
+it('66 元素以撒画布窄距带标签连线回归：远处障碍存在时仍严守局部预算，不再逃逸数千像素', () => {
+  const fromA: ShapeElement = {
+    ...card('from-a', 380, 340),
+    size: { width: 320, height: 96 },
+    text: '起点 A',
+  }
+  const toA: ShapeElement = {
+    ...card('to-a', 0, 450),
+    size: { width: 340, height: 96 },
+    text: '终点 A',
+  }
+  const fromB: ShapeElement = {
+    ...card('from-b', 1140, 990),
+    size: { width: 340, height: 90 },
+    text: '起点 B',
+  }
+  const toB: ShapeElement = {
+    ...card('to-b', 1140, 1110),
+    size: { width: 340, height: 90 },
+    text: '终点 B',
+  }
+  const fromC: ShapeElement = {
+    ...card('from-c', 380, 340 + 14),
+    position: { x: 380, y: 340 },
+    size: { width: 320, height: 96 },
+    text: '起点 C',
+  }
+  const toC: ShapeElement = {
+    ...card('to-c', 380, 450),
+    size: { width: 320, height: 96 },
+    text: '终点 C',
+  }
+  // 远处底部卡片曾导致旧路由器为放置标签绕行到 y=2569（总长 4292px）
+  const distant: ShapeElement = {
+    ...card('distant', 0, 2400),
+    size: { width: 1400, height: 140 },
+    text: '底部汇总区',
+  }
+  const edgeA: ConnectorElement = {
+    ...buildConnectorElement(fromA, toA, 'left', 'right', '触发条件较长标签说明'),
+    id: 'el-23414a30',
+  }
+  const edgeB: ConnectorElement = {
+    ...buildConnectorElement(fromB, toB, 'bottom', 'top', '30px 间距长标签'),
+    id: 'el-8a87a528',
+  }
+  const edgeC: ConnectorElement = {
+    ...buildConnectorElement(fromC, toC, 'bottom', 'top', '14px 间距长标签'),
+    id: 'el-35409132',
+  }
+
+  const mapAB = Object.fromEntries(
+    [fromA, toA, fromB, toB, distant, edgeA, edgeB].map((el) => [el.id, el]),
+  )
+  const pathA = routeEdge(edgeA, mapAB)
+  const pathB = routeEdge(edgeB, mapAB)
+  expect(manhattanLength(pathA)).toBeLessThanOrEqual(160)
+  expect(manhattanLength(pathB)).toBeLessThanOrEqual(40)
+  expect(pathA.every((p) => p.y < 1000)).toBe(true)
+  expect(pathB.every((p) => p.x > 800)).toBe(true)
+
+  const mapC = Object.fromEntries([fromC, toC, distant, edgeC].map((el) => [el.id, el]))
+  const pathC = routeEdge(edgeC, mapC)
+  expect(manhattanLength(pathC)).toBeLessThanOrEqual(20)
+})
+
+it('56 元素红楼梦画布 el-6b0a8071 回归：近邻浮动文本下收缩入口引线并保留锚点法向，零擦边', () => {
+  const jiamu: ShapeElement = {
+    ...card('jiamu', 750, 88),
+    size: { width: 100, height: 44 },
+    text: '贾母',
+  }
+  const jiashe: ShapeElement = {
+    ...card('jiashe', 330, 238),
+    size: { width: 100, height: 44 },
+    text: '贾赦',
+  }
+  const titleLeft: ShapeElement = {
+    ...card('el-bedf5161', 170, 182),
+    size: { width: 220, height: 39 },
+    text: '荣国府长房分支',
+  }
+  const titleRight: ShapeElement = {
+    ...card('el-68eb98a5', 700, 182),
+    size: { width: 360, height: 39 },
+    text: '荣国府次房与核心脉络',
+  }
+  const link: ConnectorElement = {
+    ...buildConnectorElement(jiamu, jiashe, 'bottom', 'top'),
+    id: 'el-6b0a8071',
+  }
+  const map = Object.fromEntries(
+    [jiamu, jiashe, titleLeft, titleRight, link].map((el) => [el.id, el]),
+  )
+  const path = routeEdge(link, map)
+  // 必须垂直向下离开贾母底边，垂直向下进入贾赦顶边，不沿卡片边缘横刮
+  expect(path[0]).toEqual({ x: 800, y: 132 })
+  expect(path[1]!.x).toBe(800)
+  expect(path[1]!.y).toBeGreaterThan(132)
+  expect(path.at(-1)).toEqual({ x: 380, y: 238 })
+  expect(path.at(-2)!.x).toBe(380)
+  expect(path.at(-2)!.y).toBeLessThan(238)
+  expect(hasHairpin(path)).toBe(false)
+  expect(manhattanLength(path)).toBeLessThanOrEqual(560)
+  for (const obstacle of [titleLeft, titleRight]) {
+    expect(path.slice(1).some((p, i) => segmentCrossesShape(path[i]!, p, obstacle))).toBe(false)
+  }
+})
+
+it('菱形端点与障碍使用精确四边求交，路径既不穿体也允许经过外接盒四角空白', () => {
+  const from = card('from', 0, 100)
+  const midDiamond: ShapeElement = {
+    ...card('mid', 220, 40),
+    shapeKind: 'diamond',
+    size: { width: 180, height: 180 },
+    text: '判断',
+  }
+  const to = card('to', 480, 100)
+  const link = buildConnectorElement(from, to, 'right', 'left')
+  const map = Object.fromEntries([from, midDiamond, to, link].map((el) => [el.id, el]))
+  const path = routeEdge(link, map)
+  expect(path.slice(1).some((p, i) => segmentCrossesShape(path[i]!, p, midDiamond))).toBe(false)
+  expect(hasHairpin(path)).toBe(false)
+})
+
+it('带长标签连线的受阻卡片紧邻出口引线时，先在未膨胀网格上保持有向搜索且零 180 度折返', () => {
+  const from = card('from', 0, 160)
+  const to = card('to', 560, 160)
+  // 障碍卡片紧邻出口引线右侧，按标签宽度膨胀后会封住 exit 周边网格边，未膨胀网格上仍有有向通路
+  const nearExit = { ...card('near', 176, 150), size: { width: 120, height: 100 } }
+  const upperWall = { ...card('upper', 40, 68), size: { width: 160, height: 80 } }
+  const lowerWall = { ...card('lower', 40, 252), size: { width: 160, height: 80 } }
+  const link: ConnectorElement = {
+    ...buildConnectorElement(from, to, 'right', 'left', '长标签紧邻出口障碍物绕行说明'),
+    id: 'labeled-near-exit',
+  }
+  const nodes = [from, to, nearExit, upperWall, lowerWall]
+  const map = Object.fromEntries([...nodes, link].map((el) => [el.id, el]))
+  const path = routeEdge(link, map)
+  expect(hasHairpin(path)).toBe(false)
+  for (const node of [nearExit, upperWall, lowerWall]) {
+    expect(path.slice(1).some((p, i) => segmentCrossesShape(path[i]!, p, node))).toBe(false)
+  }
+})
+
+it('分轨器收束共线引线点后不残留连续重合顶点，保持折角圆角路径', () => {
+  // 构造两条共享同一水平走廊的连线，使后画连线往回向端点收束到原引线位置
+  const topA = { ...card('top-a', 100, 100), size: { width: 200, height: 60 } }
+  const bottomLeft = { ...card('bottom-l', 0, 216), size: { width: 180, height: 50 } }
+  const bottomRight = { ...card('bottom-r', 240, 216), size: { width: 180, height: 50 } }
+  const first: ConnectorElement = {
+    ...buildConnectorElement(topA, bottomLeft, 'bottom', 'top'),
+    id: 'c-first',
+  }
+  const second: ConnectorElement = {
+    ...buildConnectorElement(topA, bottomRight, 'right', 'left'),
+    id: 'c-second',
+  }
+  const map = Object.fromEntries(
+    [topA, bottomLeft, bottomRight, first, second].map((el) => [el.id, el]),
+  )
+  for (const conn of [first, second]) {
+    const path = routeEdge(conn, map)
+    for (let i = 1; i < path.length; i++) {
+      const same =
+        Math.abs(path[i]!.x - path[i - 1]!.x) < 1e-6 && Math.abs(path[i]!.y - path[i - 1]!.y) < 1e-6
+      expect(same).toBe(false)
+    }
+    expect(resolveConnectorPath(conn, path).d).toContain(' Q ')
   }
 })

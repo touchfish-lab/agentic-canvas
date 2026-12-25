@@ -69,4 +69,35 @@ describe('web_search 工具', () => {
     expect(result.code).toBe('execution_failed')
     vi.unstubAllGlobals()
   })
+
+  it('向 fetch 透传 ctx.signal 并在已中止时直接返回 execution_failed', async () => {
+    const controller = new AbortController()
+    let capturedSignal: AbortSignal | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        capturedSignal = init?.signal ?? undefined
+        return new Response(
+          JSON.stringify({ answer: 'ok', sources: [], images: [], truncated: false }),
+          { status: 200 },
+        )
+      }),
+    )
+    const registry = createBuiltinToolRegistry()
+    const ok = await registry.execute(
+      { callId: 'search-sig-1', toolName: 'web_search', input: { queries: ['sig-query'] } },
+      { ...setup(), signal: controller.signal },
+    )
+    expect(ok.ok).toBe(true)
+    expect(capturedSignal).toBe(controller.signal)
+
+    controller.abort()
+    const aborted = await registry.execute(
+      { callId: 'search-sig-2', toolName: 'web_search', input: { queries: ['sig-query-2'] } },
+      { ...setup(), signal: controller.signal },
+    )
+    expect(aborted.ok).toBe(false)
+    if (!aborted.ok) expect(aborted.code).toBe('execution_failed')
+    vi.unstubAllGlobals()
+  })
 })

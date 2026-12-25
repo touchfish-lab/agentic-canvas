@@ -79,9 +79,12 @@ function toAnthropicMessages(
       const content: unknown[] = []
       // 多步工具调用开启 thinking 时,Anthropic 要求 assistant 消息首部附带带签名的 thinking block
       if (thinkingEnabled && message.toolCalls !== undefined) {
-        const cachedBlocks = message.toolCalls
-          .map((call) => thinkingBlocksByToolCallId.get(call.callId))
-          .find((blocks) => blocks !== undefined && blocks.length > 0)
+        const cachedBlocks =
+          message.thinkingBlocks !== undefined && message.thinkingBlocks.length > 0
+            ? message.thinkingBlocks
+            : message.toolCalls
+                .map((call) => thinkingBlocksByToolCallId.get(call.callId))
+                .find((blocks) => blocks !== undefined && blocks.length > 0)
         if (cachedBlocks !== undefined) {
           content.push(...cachedBlocks)
         }
@@ -95,7 +98,13 @@ function toAnthropicMessages(
           input: call.input,
         })
       }
-      result.push({ role: 'assistant', content })
+      if (content.length === 0) continue
+      const last = result.at(-1)
+      if (last?.role === 'assistant') {
+        last.content.push(...content)
+      } else {
+        result.push({ role: 'assistant', content })
+      }
       continue
     }
     const userBlocks: unknown[] = [
@@ -362,6 +371,16 @@ export class AnthropicAdapter implements ProviderAdapter {
       const snapshot = [...completedThinkingBlocks]
       for (const callId of emittedToolCallIds) {
         this.thinkingBlocksByToolCallId.set(callId, snapshot)
+      }
+      const primarySignature = snapshot.find(
+        (block): block is Extract<AnthropicThinkingBlock, { readonly type: 'thinking' }> =>
+          block.type === 'thinking' && block.signature !== '',
+      )?.signature
+      yield {
+        kind: 'thinking-meta',
+        toolCallIds: [...emittedToolCallIds],
+        ...(primarySignature === undefined ? {} : { signature: primarySignature }),
+        thinkingBlocks: snapshot,
       }
     }
 

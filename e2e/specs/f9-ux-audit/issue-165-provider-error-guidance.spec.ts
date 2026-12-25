@@ -426,6 +426,8 @@ test('@F4.5 #363 请求开始 5 秒后切换画布，切回后可重试且目标
   // 复现 V3新增15 指定时序，保持首个请求未返回。
   await page.waitForTimeout(5000)
   await page.locator(`.recent-item[data-canvas-id="${target}"] .recent-name`).click()
+  await expect(page.getByTestId('confirm-dialog-busy-canvas-switch')).toBeVisible()
+  await page.getByTestId('busy-switch-keep').click()
   await expect(active).toHaveAttribute('data-canvas-id', target!)
   release()
   const rendered = page.locator('.canvas-frame svg g[data-element-id]')

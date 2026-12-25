@@ -439,8 +439,8 @@ it('前插窄步骤后按最终中心重算偏置的显式锚点，路径沿主�
   expect(path.every((p, i) => i === 0 || p.x >= path[i - 1]!.x)).toBe(true)
 })
 
-it('前插后两端中心仍然向右但锚点路径折返时整笔拒绝', async () => {
-  const { registry, ctx, ids, store, before } = await setup({
+it('宽卡上下分离时前插自动刷新为纵向无折返锚点', async () => {
+  const session = await setup({
     elements: [
       {
         kind: 'shape',
@@ -467,7 +467,7 @@ it('前插后两端中心仍然向右但锚点路径折返时整笔拒绝', asyn
       },
     ],
   })
-  // 新中心 x=264 仍大于原前驱中心 160，但入口 x=212 位于出口 320 的左侧。
+  const { ids } = session
   const request = call({
     insertMode: 'before',
     elements: [
@@ -477,6 +477,62 @@ it('前插后两端中心仍然向右但锚点路径折返时整笔拒绝', asyn
         tempId: 'tmp-scan',
         anchorId: ids[1],
         size: { width: 104, height: 60 },
+      },
+    ],
+  })
+  const { elements: after } = await insertAndRevert(session, request)
+  const edge = after[ids[2]!]!
+  expect(edge).toMatchObject({ fromAnchor: 'bottom', toAnchor: 'top' })
+  if (edge.type !== 'connector') throw new Error('缺少前驱连线')
+  const path = routeEdge(edge, after)
+  expect(path.every((p, i) => i === 0 || p.x >= path[i - 1]!.x)).toBe(true)
+})
+
+it('前插后两端中心仍然向右但锚点路径折返时整笔拒绝', async () => {
+  const { registry, ctx, ids, store, before } = await setup({
+    elements: [
+      {
+        kind: 'shape',
+        tempId: 'tmp-a',
+        text: 'Lint',
+        position: { x: 0, y: 0 },
+        size: { width: 120, height: 60 },
+      },
+      {
+        kind: 'shape',
+        tempId: 'tmp-b',
+        text: 'Build',
+        position: { x: 200, y: 120 },
+        size: { width: 120, height: 60 },
+      },
+      {
+        kind: 'shape',
+        tempId: 'tmp-wall',
+        text: 'Wall',
+        position: { x: 20, y: 70 },
+        size: { width: 310, height: 36 },
+      },
+      {
+        kind: 'connector',
+        tempId: 'tmp-link',
+        fromTempId: 'tmp-a',
+        toTempId: 'tmp-b',
+        fromAnchor: 'right',
+        toAnchor: 'left',
+        style: { arrowEnd: true },
+      },
+    ],
+  })
+  // 新中心 x=250 仍大于原前驱中心 60，但绕行下方挡板时路径需先向左折返再绕行进入目标。
+  const request = call({
+    insertMode: 'before',
+    elements: [
+      {
+        kind: 'shape',
+        text: 'Scan',
+        tempId: 'tmp-scan',
+        anchorId: ids[1],
+        size: { width: 100, height: 60 },
       },
     ],
   })

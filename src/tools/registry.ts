@@ -218,6 +218,9 @@ export function createToolRegistry(
       if (invalid !== undefined) {
         return invalid
       }
+      if (ctx.signal?.aborted) {
+        return failureOf(call, 'execution_failed', '本轮已停止，工具未执行')
+      }
       try {
         const mentionScope = getMentionScope?.(ctx.episode) ?? ctx.mentionScope
         const before = mentionScope && ctx.store.getDocument()
@@ -230,7 +233,7 @@ export function createToolRegistry(
             store: {
               getDocument: () => store.getDocument(),
               apply(transaction) {
-                if (mentionScope.restricted) {
+                if (mentionScope.restricted || mentionScope.protectedIds.size > 0) {
                   const violation = checkMentionPlan(
                     planFromTransaction(transaction),
                     store.getDocument(),
@@ -306,7 +309,7 @@ export function createToolRegistry(
         if (mentionScope) ctx = { ...ctx, mentionScope }
         const outcome = await entry.handler.dryRun(call, ctx)
         if (outcome.kind === 'plan') {
-          if (mentionScope?.restricted) {
+          if (mentionScope && (mentionScope.restricted || mentionScope.protectedIds.size > 0)) {
             const violation = checkMentionPlan(outcome.plan, ctx.store.getDocument(), mentionScope)
             if (violation)
               return { kind: 'error', error: failureOf(call, 'execution_failed', violation) }

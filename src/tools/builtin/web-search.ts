@@ -113,7 +113,13 @@ function parseSources(raw: unknown): WebSource[] {
 export async function searchWeb(
   queries: readonly string[],
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<WebSearchResponse> {
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error
+      ? signal.reason
+      : new DOMException('已取消联网搜索', 'AbortError')
+  }
   const cacheKey = JSON.stringify(queries)
   const cached = searchCache.get(cacheKey)
   if (cached !== undefined && cached.expiresAt > Date.now()) return cached.value
@@ -121,6 +127,7 @@ export async function searchWeb(
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ queries }),
+    ...(signal === undefined ? {} : { signal }),
   })
   const raw = await response.text()
   let payload: unknown
@@ -227,7 +234,15 @@ function formatSearch(result: WebSearchResponse): string {
 
 export const webSearchHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-    void ctx
+    if (ctx.signal?.aborted) {
+      return {
+        ok: false,
+        toolName: webSearchTool.name,
+        callId: call.callId,
+        code: 'execution_failed',
+        message: '本轮已停止，联网搜索已取消',
+      }
+    }
     const raw = call.input.queries
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_QUERIES) {
       return invalid(call, `queries 必须是 1-${MAX_QUERIES} 项数组`)
@@ -236,7 +251,7 @@ export const webSearchHandler: BuiltinToolHandler = {
     if (queries.some((query) => query === '')) return invalid(call, 'query 必须是非空字符串')
 
     try {
-      const result = await searchWeb([...new Set(queries)])
+      const result = await searchWeb([...new Set(queries)], fetch, ctx.signal)
       return {
         ok: true,
         toolName: webSearchTool.name,

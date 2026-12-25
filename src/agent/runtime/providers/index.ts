@@ -2,6 +2,8 @@ export { OpenAICompatibleAdapter } from './openai'
 export { AnthropicAdapter } from './anthropic'
 export {
   ProviderRuntime,
+  LIVE_STEER_PREFIX,
+  RETRY_CONTINUE_CUE,
   createOpenAICompatibleProvider,
   createAnthropicProvider,
   parseThinkingEffort,
@@ -15,6 +17,7 @@ export type {
   ProviderMessage,
   ProviderStreamEvent,
   ProviderStreamRequest,
+  ProviderThinkingBlock,
   ProviderToolCall,
   ProviderTransport,
   ThinkingEffort,

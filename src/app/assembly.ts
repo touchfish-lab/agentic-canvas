@@ -20,11 +20,17 @@ import { createContextSnapshot } from '../agent/context/snapshot'
 import { createId } from '../shared/id'
 import { ProviderRuntime, parseCanvasWriteMode } from '../agent/runtime/providers/runtime'
 import { EditReceipt } from '../agent/quality/edit-receipt'
+import { identifyProtectedMentionIds } from '../agent/quality/edit-scope'
 import { guardSceneRouting } from '../agent/quality/scene-routing'
 import { checkFollowupEdit } from '../agent/quality/followup-edit'
 import type { CanvasDocument } from '../shared/element'
 import type { CanvasElementSearcher, SearchMode } from '../agent/search'
 import type { AgentPanelDeps } from '../agent/panel'
+import {
+  ASSEMBLY_BRIDGE,
+  type AssemblyBridge,
+  type BridgedAgentPanelDeps,
+} from '../agent/panel/useAgentHarness'
 import {
   createMockRuntimeProvider,
   createSmartMockPlanner,
@@ -36,7 +42,7 @@ import { createMentionScope, type MentionScope } from '../tools/mention-scope'
 import type { HarnessPlugin } from '../agent/harness/types'
 import { ToolExecutionAbort, type ToolStorePort } from '../tools/registry'
 import { isReadOnlyToolName } from '../tools/read-only'
-import { createTempIdScope, type TempIdMapper } from '../tools/temp-id'
+import { createTempIdScope, isTempId, type TempIdMapper } from '../tools/temp-id'
 import type { CanvasStore } from '../shared/store'
 import type { AgentRuntimeProvider, RuntimeConfig } from '../shared/agent-runtime'
 
@@ -66,6 +72,8 @@ export interface AppAssemblyOptions {
   readonly writeMode?: CanvasWriteMode
   /** Mock 演示模式下启用工具参数分段吐出以呈现流式生长虚影 */
   readonly streamToolArgs?: MockToolArgsStreamOptions
+  /** 延迟挂载 store.subscribe，供 React 组件在 effect 中成对调用 attach/dispose 以避免 StrictMode 泄漏 */
+  readonly deferStoreSubscription?: boolean
 }
 
 function resolveDefaultSearchMode(explicit?: SearchMode): SearchMode {
@@ -81,20 +89,57 @@ export function createAppAssembly(
   options: AppAssemblyOptions = {},
 ): {
   readonly panelDeps: AgentPanelDeps
+  readonly attach: () => void
+  readonly dispose: () => void
 } {
   const effectiveWriteMode: CanvasWriteMode = parseCanvasWriteMode(
     options.writeMode ?? options.runtimeConfig?.options?.writeMode,
   )
   const readOnly = effectiveWriteMode === 'ask'
+  let disposed = false
+  let resetGeneration = 0
+  let instructionBaseline: CanvasDocument | undefined
+  let retryDraftIdsProvider: (() => readonly string[]) | undefined
+  let unsubscribeReset: (() => void) | null = null
+  const attach = (): void => {
+    disposed = false
+    if (unsubscribeReset !== null) return
+    unsubscribeReset = store.subscribe((_, event) => {
+      if (event.type === 'reset') {
+        resetGeneration += 1
+        instructionBaseline = undefined
+      }
+    })
+  }
+  if (options.deferStoreSubscription !== true) {
+    attach()
+  }
+
   type EditTurn = {
     flow?: ReturnType<typeof providerFlow>
     receipt?: EditReceipt
     before: CanvasDocument
+    docId: string
+    resetGeneration: number
     scope?: MentionScope
     mentionedIds: readonly string[]
   }
   const turns = new Map<string, EditTurn>()
   const episodes = new Map<string, EditTurn>()
+  const cleanupTurn = (turnId: string): void => {
+    const turn = turns.get(turnId)
+    if (!turn) return
+    turns.delete(turnId)
+    for (const [episode, value] of episodes) {
+      if (value === turn) episodes.delete(episode)
+    }
+  }
+  const resolveElementLabel = (doc: CanvasDocument, id: string): string | undefined => {
+    const el = doc.elements[id]
+    if (!el) return undefined
+    if (el.type === 'scene') return el.title
+    return 'text' in el ? el.text : undefined
+  }
   const mentionPlugin: HarnessPlugin = {
     name: 'canvas-edit-scope',
     beforeToolCall({ input, turnId, call }) {
@@ -128,10 +173,32 @@ export function createAppAssembly(
       }
     },
     onEvent(event) {
+      if (disposed) return
       if (event.kind === 'turn-started') {
+        const currentDoc = store.getDocument()
+        // 非重试轮记录指令开工前的原始画布基线，供重试轮次延续跟进编辑与流程核验基线。
+        if (event.retry !== true) {
+          instructionBaseline = currentDoc
+        }
+        const baselineDoc =
+          event.retry === true &&
+          instructionBaseline !== undefined &&
+          instructionBaseline.id === currentDoc.id
+            ? instructionBaseline
+            : currentDoc
         // 重试由 Harness 恢复原提及。空快照也不能回退到正在编辑的草稿。
         const ids = event.mentionedIds ?? [...(options.getMentionedIds?.() ?? [])]
-        const scope = ids.length ? createMentionScope(event.input, ids) : undefined
+        const protectedIds = identifyProtectedMentionIds(event.input, ids, (id) =>
+          resolveElementLabel(currentDoc, id),
+        )
+        const initialDraftIds = event.retry === true ? (retryDraftIdsProvider?.() ?? []) : []
+        const scope =
+          ids.length > 0 || protectedIds.length > 0
+            ? createMentionScope(event.input, ids, {
+                protectedIds,
+                ...(initialDraftIds.length > 0 ? { initialDraftIds } : {}),
+              })
+            : undefined
         const flow =
           runtimeProvider.id === 'mock' || readOnly
             ? undefined
@@ -144,7 +211,9 @@ export function createAppAssembly(
         turns.set(event.turnId, {
           flow,
           receipt,
-          before: store.getDocument(),
+          before: baselineDoc,
+          docId: currentDoc.id,
+          resetGeneration,
           scope,
           mentionedIds: ids,
         })
@@ -154,11 +223,16 @@ export function createAppAssembly(
         const turn = turns.get(event.turnId)
         if (turn) {
           episodes.set(event.episode, turn)
-          // 即使第一个工具尚未到达，也要用开工文档拦住切换后的迟到调用。
-          if (!episodeDocuments.has(event.episode)) {
-            episodeDocuments.set(event.episode, turn.before)
-            if (episodeDocuments.size > MAX_TEMP_ID_SCOPES)
-              episodeDocuments.delete(episodeDocuments.keys().next().value!)
+          // 即使第一个工具尚未到达，也要记录画布身份与 reset 代际以拦截切画布后的迟到调用。
+          if (!episodeAnchors.has(event.episode)) {
+            episodeAnchors.set(event.episode, {
+              docId: turn.docId,
+              resetGeneration: turn.resetGeneration,
+            })
+            if (episodeAnchors.size > MAX_TEMP_ID_SCOPES) {
+              const oldest = episodeAnchors.keys().next().value
+              if (oldest !== undefined) episodeAnchors.delete(oldest)
+            }
           }
         }
       } else if (
@@ -166,10 +240,11 @@ export function createAppAssembly(
         event.kind === 'turn-aborted' ||
         event.kind === 'turn-failed'
       ) {
-        const turn = turns.get(event.turnId)
-        turns.delete(event.turnId)
-        for (const [episode, value] of episodes) if (value === turn) episodes.delete(episode)
+        cleanupTurn(event.turnId)
       }
+    },
+    onTurnEnd(turnId) {
+      cleanupTurn(turnId)
     },
   }
   const registry = createBuiltinToolRegistry({
@@ -207,21 +282,25 @@ export function createAppAssembly(
 
   /**
    * A 的 CanvasStore → C 的 ToolStorePort。
-   * applyTransaction 返回 { transactionId, affectedIds },与 ToolStorePort 对齐;
+   * applyTransaction 返回 { transactionId, affectedIds },与 ToolStorePort 匹配;
    * 预期内的 CanvasStoreError 转成 ToolExecutionAbort,registry 会映射为 execution_failed。
    *
-   * 画布代际守卫:每个 episode 记住自己开工时所在的文档,若中途文档被 reset
-   * (切换/关闭画布、撤销),后续工具调用直接中止——否则会把 A 画布的工具事务写进 B。
+   * 画布代际守卫:每个 episode 记住开工时的 doc.id 与 resetGeneration，仅在真实切换画布或
+   * store.reset 时中止旧调用；同一画布上的用户拖拽、编辑、撤销或协作同步不会误报画布已切换。
    */
-  const episodeDocuments = new Map<string, ReturnType<CanvasStore['getDocument']>>()
+  interface EpisodeAnchor {
+    readonly docId: string
+    readonly resetGeneration: number
+  }
+  const episodeAnchors = new Map<string, EpisodeAnchor>()
   const storePortFor = (
     episode: string,
     signal?: AbortSignal,
-    initial = store.getDocument(),
+    initialAnchor: EpisodeAnchor = { docId: store.getDocument().id, resetGeneration },
   ): ToolStorePort => ({
     apply: (transaction) => {
-      // 即使模型或审批中的工具在用户撤回之后返回，也不能落库。
-      if (signal?.aborted) throw new ToolExecutionAbort('本轮已停止，未提交画布修改')
+      // 即使模型或审批中的工具在用户撤回或组件销毁之后返回，也不能写入画布。
+      if (disposed || signal?.aborted) throw new ToolExecutionAbort('本轮已停止，未提交画布修改')
       if (readOnly && transaction.origin === 'agent') {
         throw new ToolExecutionAbort('当前为 Ask 只读模式，禁止修改画布')
       }
@@ -231,11 +310,18 @@ export function createAppAssembly(
           : episodes.get(episode)?.receipt?.canApply(transaction)
       if (allowed === false) throw new ToolExecutionAbort('当前轮次已禁止画布写入，未提交画布修改')
       const current = store.getDocument()
-      const anchor = episodeDocuments.get(episode)
-      if ((anchor ?? initial) !== current) {
+      const anchor = episodeAnchors.get(episode)
+      const expected = anchor ?? initialAnchor
+      if (expected.docId !== current.id || expected.resetGeneration !== resetGeneration) {
         throw new ToolExecutionAbort('画布已切换或已被重置,本轮工具执行已中止')
       }
-      if (anchor === undefined) episodeDocuments.set(episode, current)
+      if (anchor === undefined) {
+        episodeAnchors.set(episode, { docId: current.id, resetGeneration })
+        if (episodeAnchors.size > MAX_TEMP_ID_SCOPES) {
+          const oldestEpisode = episodeAnchors.keys().next().value
+          if (oldestEpisode !== undefined) episodeAnchors.delete(oldestEpisode)
+        }
+      }
       // 订阅者可以同步发起下一笔写入。只用本笔事件携带的不可变版本，不能取返回时的全局尾项。
       let committed: typeof current | undefined
       const unsubscribe = store.subscribe((snapshot, event) => {
@@ -251,11 +337,6 @@ export function createAppAssembly(
             episodes
               .get(episode)
               ?.receipt?.captureCommit(transaction, applied.affectedIds, committed)
-        }
-        episodeDocuments.set(episode, committed ?? store.getDocument())
-        if (episodeDocuments.size > MAX_TEMP_ID_SCOPES) {
-          const oldestEpisode = episodeDocuments.keys().next().value
-          if (oldestEpisode !== undefined) episodeDocuments.delete(oldestEpisode)
         }
         return applied
       } catch (error) {
@@ -288,8 +369,12 @@ export function createAppAssembly(
     return scope
   }
 
-  const stale = (episode: string) =>
-    episodeDocuments.has(episode) && episodeDocuments.get(episode) !== store.getDocument()
+  const stale = (episode: string): boolean => {
+    if (disposed) return true
+    const anchor = episodeAnchors.get(episode)
+    if (anchor === undefined) return false
+    return anchor.docId !== store.getDocument().id || anchor.resetGeneration !== resetGeneration
+  }
   const rejected = (call: Parameters<AgentPanelDeps['executeTool']>[0]) =>
     ({
       ok: false,
@@ -307,6 +392,7 @@ export function createAppAssembly(
           episode,
           store: storePortFor(episode, signal),
           tempIds: tempIdsFor(episode),
+          ...(signal === undefined ? {} : { signal }),
         })
 
   /** 试算路径:在 Dry-Run 确认模式下产出计划变更清单而不写 store。 */
@@ -319,6 +405,39 @@ export function createAppAssembly(
           store: storePortFor(episode),
           tempIds: tempIdsFor(episode),
         })
+
+  const dispose = (): void => {
+    if (disposed) return
+    disposed = true
+    unsubscribeReset?.()
+    unsubscribeReset = null
+    turns.clear()
+    episodes.clear()
+    episodeAnchors.clear()
+    tempIdScopes.clear()
+    instructionBaseline = undefined
+    retryDraftIdsProvider = undefined
+    if (runtime instanceof ProviderRuntime) {
+      runtime.endTurn()
+    }
+  }
+
+  const bridge: AssemblyBridge = {
+    writeMode: effectiveWriteMode,
+    getDocument: () => store.getDocument(),
+    getTransactions: () => store.getSnapshot().transactions,
+    bindReplayedTempId: (episode, tempId, realId) => {
+      if (disposed || !isTempId(tempId) || isTempId(realId)) return
+      const scope = tempIdsFor(episode)
+      if (scope.resolve(tempId).kind === 'unbound') {
+        scope.bind(tempId, realId)
+      }
+    },
+    setRetryDraftIdsProvider: (provider) => {
+      retryDraftIdsProvider = provider
+    },
+    dispose,
+  }
 
   // 引用定位 → 画布 highlight/focus 瞬态(D13:不入持久化,渲染层消费)
   const onHighlight: AgentPanelDeps['onHighlight'] = (ids) => {
@@ -348,77 +467,82 @@ export function createAppAssembly(
     return { document, ids }
   }
 
-  return {
-    panelDeps: {
-      runtime,
-      deletionFingerprint(ids) {
-        const doc = store.getDocument()
-        return JSON.stringify([doc.id, ids.map((id) => doc.elements[id])])
-      },
-      flowReceipt(episode) {
-        return episodes.get(episode)?.flow?.receipt(episode)
-      },
-      editReceipt: (turnId) =>
-        runtime instanceof ProviderRuntime ? runtime.currentReceipt : turns.get(turnId)?.receipt,
-      localPlan(input, retryIds) {
-        if (runtimeProvider.id !== 'mock') return
-        const refs = retryIds ?? options.getMentionedIds?.() ?? []
-        const planTurn = selectedFlow(store, input, refs, (episode) => {
-          const snap = store.getSnapshot()
-          const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, episode)
-          if (!plan.preview.canRevert || !plan.operations.length) return false
-          store.applyTransaction({
-            id: createId('txn'),
-            origin: 'agent',
-            actorId: AGENT_ACTOR_ID,
-            hlc: createHlc(),
-            episode: 'rollback:' + episode,
-            operations: plan.operations,
-            reverts: plan.targetTxIds,
-          })
-          return true
-        })
-        if (planTurn)
-          return createMockRuntimeProvider({ planTurn }).createRuntime({ registry, config: {} })
-      },
-      selectionEdges(protectedIds) {
-        const { document, ids } = protectedSelection(protectedIds)
-        const name = (id: string) => {
-          const el = document.elements[id]
-          return (el && 'text' in el && el.text?.trim().slice(0, 16)) || id
-        }
-        const edges = new Map<string, string>()
-        for (const el of Object.values(document.elements)) {
-          if (el.type === 'connector' && (ids.has(el.fromId) || ids.has(el.toId)))
-            edges.set(el.id, connectorLabel(el, name))
-        }
-        return edges
-      },
-      selectionLabels(protectedIds) {
-        const { ids, document } = protectedSelection(protectedIds)
-        return new Map(
-          [...ids].map((id) => {
-            const el = document.elements[id]
-            return [
-              id,
-              (el && 'text' in el && el.text?.trim().slice(0, 16)) ||
-                (el?.type === 'connector' ? '连线' : '未命名元素'),
-            ]
-          }),
-        )
-      },
-      plugins: [mentionPlugin],
-      executeTool,
-      dryRunTool,
-      onHighlight,
-      context,
-      guardToolCall: (call, input, createdBefore) =>
-        guardSceneRouting(
-          call,
-          input,
-          createdBefore,
-          sequenceTarget(Object.values(store.getDocument().elements)),
-        ),
+  const panelDeps: BridgedAgentPanelDeps = {
+    [ASSEMBLY_BRIDGE]: bridge,
+    runtime,
+    deletionFingerprint(ids) {
+      const doc = store.getDocument()
+      return JSON.stringify([doc.id, ids.map((id) => doc.elements[id])])
     },
+    flowReceipt(episode) {
+      return episodes.get(episode)?.flow?.receipt(episode)
+    },
+    editReceipt: (turnId) =>
+      runtime instanceof ProviderRuntime ? runtime.currentReceipt : turns.get(turnId)?.receipt,
+    localPlan(input, retryIds) {
+      if (runtimeProvider.id !== 'mock') return
+      const refs = retryIds ?? options.getMentionedIds?.() ?? []
+      const planTurn = selectedFlow(store, input, refs, (episode) => {
+        const snap = store.getSnapshot()
+        const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, episode)
+        if (!plan.preview.canRevert || !plan.operations.length) return false
+        store.applyTransaction({
+          id: createId('txn'),
+          origin: 'agent',
+          actorId: AGENT_ACTOR_ID,
+          hlc: createHlc(),
+          episode: 'rollback:' + episode,
+          operations: plan.operations,
+          reverts: plan.targetTxIds,
+        })
+        return true
+      })
+      if (planTurn)
+        return createMockRuntimeProvider({ planTurn }).createRuntime({ registry, config: {} })
+    },
+    selectionEdges(protectedIds) {
+      const { document, ids } = protectedSelection(protectedIds)
+      const name = (id: string) => {
+        const el = document.elements[id]
+        return (el && 'text' in el && el.text?.trim().slice(0, 16)) || id
+      }
+      const edges = new Map<string, string>()
+      for (const el of Object.values(document.elements)) {
+        if (el.type === 'connector' && (ids.has(el.fromId) || ids.has(el.toId)))
+          edges.set(el.id, connectorLabel(el, name))
+      }
+      return edges
+    },
+    selectionLabels(protectedIds) {
+      const { ids, document } = protectedSelection(protectedIds)
+      return new Map(
+        [...ids].map((id) => {
+          const el = document.elements[id]
+          return [
+            id,
+            (el && 'text' in el && el.text?.trim().slice(0, 16)) ||
+              (el?.type === 'connector' ? '连线' : '未命名元素'),
+          ]
+        }),
+      )
+    },
+    plugins: [mentionPlugin],
+    executeTool,
+    dryRunTool,
+    onHighlight,
+    context,
+    guardToolCall: (call, input, createdBefore) =>
+      guardSceneRouting(
+        call,
+        input,
+        createdBefore,
+        sequenceTarget(Object.values(store.getDocument().elements)),
+      ),
+  }
+
+  return {
+    panelDeps,
+    attach,
+    dispose,
   }
 }

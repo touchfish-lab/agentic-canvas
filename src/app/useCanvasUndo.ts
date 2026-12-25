@@ -49,7 +49,9 @@ export interface CanvasUndoControls {
   readonly canUndo: boolean
   readonly canRedo: boolean
   readonly previewEpisodeRevert: (episode: string) => EpisodeRevertPreview
+  readonly previewEpisodesRevert: (episodes: readonly string[]) => EpisodeRevertPreview
   readonly revertEpisode: (episode: string) => EpisodeRevertResult
+  readonly revertEpisodes: (episodes: readonly string[]) => EpisodeRevertResult
   readonly revertedEpisodes: ReadonlySet<string>
 }
 
@@ -206,17 +208,21 @@ const EMPTY_PREVIEW: EpisodeRevertPreview = {
 }
 
 /**
- * 通过事务流重演构造指定 episode 的安全逆向操作列表。
+ * 通过事务流重演构造单个或多个 episode（如同一指令历次重试）的安全逆向操作列表。
  * 区分「本轮在窗口内新建」与「创生事务已超出 200 条历史窗口的既有元素」,
  * 避免对截断窗口外的既有元素误执行删除。
  */
-export function buildEpisodeRevertPlan(
+export function buildEpisodesRevertPlan(
   transactions: readonly AttributedTransaction[],
   liveDocument: CanvasDocument,
-  targetEpisode: string,
+  targetEpisodes: readonly string[],
 ): EpisodeRevertPlan {
+  const episodeSet = new Set(targetEpisodes.filter((ep) => ep.trim() !== ''))
+  if (episodeSet.size === 0) {
+    return { targetTxIds: [], operations: [], preview: EMPTY_PREVIEW }
+  }
   const active = resolveActiveTransactions(transactions)
-  const targetTxs = active.filter((tx) => tx.episode === targetEpisode)
+  const targetTxs = active.filter((tx) => episodeSet.has(tx.episode))
   if (targetTxs.length === 0) {
     return { targetTxIds: [], operations: [], preview: EMPTY_PREVIEW }
   }
@@ -498,6 +504,14 @@ export function buildEpisodeRevertPlan(
   }
 }
 
+export function buildEpisodeRevertPlan(
+  transactions: readonly AttributedTransaction[],
+  liveDocument: CanvasDocument,
+  targetEpisode: string,
+): EpisodeRevertPlan {
+  return buildEpisodesRevertPlan(transactions, liveDocument, [targetEpisode])
+}
+
 export function useCanvasUndo(
   store: CanvasStore,
   canvasId?: string,
@@ -631,29 +645,40 @@ export function useCanvasUndo(
     syncFlags()
   }, [applyFrame, canvasId, syncFlags])
 
-  const previewEpisodeRevert = useCallback(
-    (targetEpisode: string): EpisodeRevertPreview => {
+  const previewEpisodesRevert = useCallback(
+    (targetEpisodes: readonly string[]): EpisodeRevertPreview => {
       const snap = store.getSnapshot()
-      return buildEpisodeRevertPlan(snap.transactions, snap.document, targetEpisode).preview
+      return buildEpisodesRevertPlan(snap.transactions, snap.document, targetEpisodes).preview
     },
     [store],
   )
 
-  const revertEpisode = useCallback(
-    (targetEpisode: string): EpisodeRevertResult => {
+  const previewEpisodeRevert = useCallback(
+    (targetEpisode: string): EpisodeRevertPreview => previewEpisodesRevert([targetEpisode]),
+    [previewEpisodesRevert],
+  )
+
+  const revertEpisodes = useCallback(
+    (targetEpisodes: readonly string[]): EpisodeRevertResult => {
+      const uniqueEpisodes = [...new Set(targetEpisodes.filter((ep) => ep.trim() !== ''))]
+      if (uniqueEpisodes.length === 0) {
+        return { ok: false, message: EMPTY_PREVIEW.message }
+      }
       const snap = store.getSnapshot()
-      const plan = buildEpisodeRevertPlan(snap.transactions, snap.document, targetEpisode)
+      const plan = buildEpisodesRevertPlan(snap.transactions, snap.document, uniqueEpisodes)
       if (!plan.preview.canRevert || plan.operations.length === 0) {
         return {
           ok: false,
           message: plan.preview.message ?? '该轮次操作已撤回或不存在有效变更',
         }
       }
+      const primaryEpisode = uniqueEpisodes[uniqueEpisodes.length - 1]!
+      const episodeSet = new Set(uniqueEpisodes)
       const transaction: AttributedTransaction = {
         id: createId('undo'),
         origin: 'user',
         actorId,
-        episode: `undo:${targetEpisode}`,
+        episode: `undo:${primaryEpisode}`,
         hlc: localUserHlcClock.next(),
         operations: plan.operations,
         reverts: plan.targetTxIds,
@@ -673,11 +698,11 @@ export function useCanvasUndo(
       const afterDoc = store.getDocument()
       const appliedFrame = makeFrame(transaction, beforeDoc, afterDoc)
       lastDocument.current = afterDoc
-      undoStack.current = undoStack.current.filter((frame) => frame.episode !== targetEpisode)
-      // 将本次按轮撤回的逆向帧压入重做栈，支持通过 Toast「恢复」按钮或 Ctrl/Cmd+Shift+Z 一键还原
+      undoStack.current = undoStack.current.filter((frame) => !episodeSet.has(frame.episode))
+      // 将本次按轮撤回的逆向帧压入重做记录，支持通过 Toast「恢复」按钮或 Ctrl/Cmd+Shift+Z 一键还原
       if (appliedFrame !== undefined && appliedFrame.inverse.length > 0) {
         redoStack.current.push({
-          episode: targetEpisode,
+          episode: primaryEpisode,
           transactionIds: [...plan.targetTxIds],
           inverse: [...plan.operations],
           forward: [...appliedFrame.inverse],
@@ -688,7 +713,7 @@ export function useCanvasUndo(
         emitCanvasObservation({
           type: 'undo',
           canvasId,
-          text: `用户撤回了轮次 ${targetEpisode} 的画布改写;请以当前画布上下文为准。`,
+          text: `用户撤回了轮次 ${uniqueEpisodes.join('、')} 的画布改写;请以当前画布上下文为准。`,
         })
       }
       syncFlags()
@@ -697,6 +722,11 @@ export function useCanvasUndo(
         : { ok: true, message: plan.preview.message }
     },
     [actorId, canvasId, store, syncFlags],
+  )
+
+  const revertEpisode = useCallback(
+    (targetEpisode: string): EpisodeRevertResult => revertEpisodes([targetEpisode]),
+    [revertEpisodes],
   )
 
   useEffect(() => {
@@ -723,5 +753,15 @@ export function useCanvasUndo(
   }, [redo, undo])
 
   void version
-  return { undo, redo, canUndo, canRedo, previewEpisodeRevert, revertEpisode, revertedEpisodes }
+  return {
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    previewEpisodeRevert,
+    previewEpisodesRevert,
+    revertEpisode,
+    revertEpisodes,
+    revertedEpisodes,
+  }
 }

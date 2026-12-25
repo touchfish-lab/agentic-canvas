@@ -286,24 +286,7 @@ export function CanvasCommandBar({
   )
   const contextControlRef = useRef<AddContextControlHandle>(null)
   const pastedInLauncherRef = useRef(false)
-
-  const [mentionTurnTracker] = useState(() => {
-    let token = 0
-    let lastIds: readonly string[] = []
-    return {
-      begin(ids?: readonly string[]) {
-        token += 1
-        if (ids !== undefined) lastIds = [...ids]
-        return { token, ids: lastIds }
-      },
-      isCurrent(candidate: number) {
-        return token === candidate
-      },
-      lastIds() {
-        return lastIds
-      },
-    }
-  })
+  const submitTokenRef = useRef(0)
 
   // 退出空画布破冰卡形态时立即清理粘贴标记，避免形态切换后残留误加转图前缀
   useEffect(() => {
@@ -508,14 +491,13 @@ export function CanvasCommandBar({
     (
       promptText: string,
       attachedImages: readonly AgentImage[],
-      referencedElements: readonly MentionedElementRef[],
+      explicitMentionIds: readonly string[],
     ) => {
       if (composerBlocked) return
       const outgoing = prepareSubmission(promptText)
       if (outgoing === null) return
-      const activeIds = referencedElements.map((item) => item.id)
-      const { token } = mentionTurnTracker.begin(activeIds)
-      onMentionedIdsChange?.(activeIds)
+      const token = (submitTokenRef.current += 1)
+      onMentionedIdsChange?.(explicitMentionIds)
       void send(outgoing.text, attachedImages, () => {
         outgoing.consume()
         if (isEmptyCanvas) onFirstPrompt?.(input.trim())
@@ -526,7 +508,7 @@ export function CanvasCommandBar({
         setLauncherHint(null)
         setMultilineExpanded(false)
       }).finally(() => {
-        if (mentionTurnTracker.isCurrent(token)) {
+        if (submitTokenRef.current === token) {
           onMentionedIdsChange?.([])
         }
       })
@@ -537,7 +519,6 @@ export function CanvasCommandBar({
       isEmptyCanvas,
       input,
       onFirstPrompt,
-      mentionTurnTracker,
       onMentionedIdsChange,
       send,
     ],
@@ -589,7 +570,11 @@ export function CanvasCommandBar({
           mentionedElements: refs,
         })
         if (composed === '') return
-        dispatchPrompt(composed, [], refs)
+        dispatchPrompt(
+          composed,
+          [],
+          refs.map((item) => item.id),
+        )
       },
     }),
     [
@@ -635,7 +620,17 @@ export function CanvasCommandBar({
       mentionedElements: references,
     })
     if (composed === '' && images.length === 0 && !attachment.file) return
-    dispatchPrompt(composed, images, references)
+    // 仅显式 @ 提及的元素写入 mentionedIds 以约束 MentionScope；选区继续通过 <canvas_context>.selected 提供上下文，不限制全局修改。
+    // 当同时存在手动 @ 提及且指令明确同时修改选区与手动提及时（scope === 'references'），并入当前选区以免选区被 MentionScope 拦截。
+    const explicitMentionIds =
+      scope === 'selection'
+        ? manualMentionedElements
+            .filter((element) => selectedIds.includes(element.id))
+            .map((item) => item.id)
+        : scope === 'references' && manualMentionedElements.length > 0
+          ? references.map((item) => item.id)
+          : manualMentionedElements.map((item) => item.id)
+    dispatchPrompt(composed, images, explicitMentionIds)
   }
 
   const handleQuickAction = (action: InlineQuickAction) => {
@@ -644,7 +639,11 @@ export function CanvasCommandBar({
       text: action.prompt,
       mentionedElements: effectiveReferencedElements,
     })
-    dispatchPrompt(composed, [], effectiveReferencedElements)
+    dispatchPrompt(
+      composed,
+      [],
+      manualMentionedElements.map((item) => item.id),
+    )
   }
 
   const handleLauncherPastePill = () => {
@@ -656,7 +655,11 @@ export function CanvasCommandBar({
         skill: activeSkill,
         mentionedElements: effectiveReferencedElements,
       })
-      dispatchPrompt(composed, images, effectiveReferencedElements)
+      dispatchPrompt(
+        composed,
+        images,
+        manualMentionedElements.map((item) => item.id),
+      )
       return
     }
     setLauncherHint('请在上方粘贴需求说明、技术文档或会议纪要，按 Enter 立即生成图表')
@@ -677,7 +680,11 @@ export function CanvasCommandBar({
       skill: activeSkill,
       mentionedElements: effectiveReferencedElements,
     })
-    dispatchPrompt(composed, images, effectiveReferencedElements)
+    dispatchPrompt(
+      composed,
+      images,
+      manualMentionedElements.map((item) => item.id),
+    )
   }
 
   const activeTurnId = useMemo(
@@ -811,6 +818,10 @@ export function CanvasCommandBar({
             {activeErrorFailure?.suggestion !== undefined && activeErrorFailure.suggestion !== ''
               ? ` · ${activeErrorFailure.suggestion}`
               : ''}
+            {activeError.appliedTransactions !== undefined &&
+            !activeError.message.includes('本轮已应用')
+              ? `（本轮已应用 ${activeError.appliedTransactions} 个事务）`
+              : ''}
           </span>
           <div className="command-bar-error-actions">
             {activeError.retryable && canRetry && !(recoveryDraft && input) && (
@@ -819,11 +830,13 @@ export function CanvasCommandBar({
                 className="command-bar-error-btn is-primary"
                 data-testid="command-bar-error-retry"
                 onClick={() => {
-                  setDismissedErrorId(activeError.id)
                   if (recoveryDraft) {
+                    setDismissedErrorId(activeError.id)
                     setInput(recoveryDraft)
                     composerInputRef.current?.focus()
-                  } else void retry()
+                  } else {
+                    void retry()
+                  }
                 }}
               >
                 {recoveryDraft ? '起草精简请求' : '重试'}

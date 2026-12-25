@@ -1,5 +1,13 @@
 import type { CanvasDocument, CanvasElement, ShapeElement, TextElement } from '../../shared/element'
-import { containers, crosses, encloses, overlaps, routeEdge } from '../../canvas/layout/spatial'
+import { hasInvertedConcreteAnchors } from '../../shared/geometry'
+import {
+  containers,
+  encloses,
+  isExtremeConnectorDetour,
+  overlaps,
+  routeEdge,
+  segmentCrossesShape,
+} from '../../canvas/layout/spatial'
 
 /** 文本可以放在分区内，只有触及描边或跨过边界时才提示。 */
 function touchesBorder(label: TextElement, frame: ShapeElement) {
@@ -86,10 +94,18 @@ export function spatialWarnings(doc: CanvasDocument, affectedIds?: readonly stri
         n !== a &&
         n !== b &&
         (relevant(edge) || relevant(a) || relevant(b) || relevant(n)) &&
-        points.some((p, i) => i > 0 && crosses(points[i - 1]!, p, n)),
+        points.some((p, i) => i > 0 && segmentCrossesShape(points[i - 1]!, p, n)),
     )
     if (hit) warnings.push({ kind: '连线需绕行', elements: [edge, a, b, hit].map(describe) })
     if (warnings.length >= 20) break
+    if (relevant(edge) || relevant(a) || relevant(b)) {
+      if (hasInvertedConcreteAnchors(a, b, edge.fromAnchor, edge.toAnchor)) {
+        warnings.push({ kind: '连线锚点反向', elements: [edge, a, b].map(describe) })
+      } else if (isExtremeConnectorDetour(points, a, b)) {
+        warnings.push({ kind: '连线绕行过长', elements: [edge, a, b].map(describe) })
+      }
+      if (warnings.length >= 20) break
+    }
   }
   return warnings
 }

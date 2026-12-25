@@ -72,8 +72,9 @@ export const createSceneTool: ToolDefinition = {
       title: { type: 'string', description: '标题,不超过 80 字' },
       placement: {
         type: 'string',
-        enum: ['below'],
-        description: '仅当用户明确要求在已有内容下方续画时传 below，时序图不支持',
+        enum: ['below', 'auto'],
+        description:
+          '续画摆放方式（支持包括时序图在内的全部场景模板）：below 固定放在已有内容下方，auto 在默认区域冲突时自动顺延到已有内容下方',
       },
       participants: {
         type: 'array',
@@ -332,22 +333,32 @@ function buildScene(
     )
   }
   const { placement } = call.input
-  if (placement !== undefined && (placement !== 'below' || spec.template === 'sequence')) {
-    return invalid(call, '/placement', '仅非时序图支持 placement=below 续画')
+  if (placement !== undefined && placement !== 'below' && placement !== 'auto') {
+    return invalid(call, '/placement', 'placement 仅支持 below 或 auto')
   }
   const current = Object.values(existing)
   let layout = layoutScene(spec)
-  const bounds = placement === 'below' ? collectContentBox(current) : null
-  if (bounds) {
-    const frame = buildSceneElement(spec, '', layout.elements)
-    const dy = Math.max(0, bounds.y + bounds.height + 80 - frame.position.y)
-    layout = {
-      ...layout,
-      height: layout.height + dy,
-      elements: layout.elements.map((element) => ({
+  const shiftBelow = (base: typeof layout) => {
+    const bounds = collectContentBox(current)
+    if (!bounds) return base
+    const baseFrame = buildSceneElement(spec, '', base.elements)
+    const dy = Math.max(0, bounds.y + bounds.height + 80 - baseFrame.position.y)
+    if (dy <= 0) return base
+    return {
+      ...base,
+      height: base.height + dy,
+      elements: base.elements.map((element) => ({
         ...element,
         position: { ...element.position, y: element.position.y + dy },
       })),
+    }
+  }
+  if (placement === 'below') {
+    layout = shiftBelow(layout)
+  } else if (placement === 'auto') {
+    const defaultFrame = buildSceneElement(spec, '', layout.elements)
+    if (sceneConflict(defaultFrame, existing)) {
+      layout = shiftBelow(layout)
     }
   }
   const validation = validateSceneLayout(layout)
@@ -359,9 +370,17 @@ function buildScene(
   const conflict = sceneConflict(frame, existing)
   if (!conflict) return { elements: layout.elements }
   if (spec.template === 'sequence') {
-    return invalid(call, '/scene', '时序图区域与已有元素重叠，请移开元素 ' + conflict.id)
+    return invalid(
+      call,
+      '/scene',
+      '时序图区域与已有元素重叠，请传 placement="below" 或移开元素 ' + conflict.id,
+    )
   }
-  return invalid(call, '/scene', '场景区域与已有元素重叠，请移开冲突元素 ' + conflict.id)
+  return invalid(
+    call,
+    '/scene',
+    '场景区域与已有元素重叠，请传 placement="below" 或移开冲突元素 ' + conflict.id,
+  )
 }
 
 function transactionFor(

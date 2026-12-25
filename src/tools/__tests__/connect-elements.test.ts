@@ -322,4 +322,41 @@ describe('connect_elements 工具', () => {
 
     expect(store.getDocument()).toBe(docBeforeErrors)
   })
+
+  it('上下分离且水平重叠的宽卡省略锚点时自动推导 bottom -> top，不产生反向 right -> left', async () => {
+    const decision: CanvasElement = {
+      id: 'decision-47',
+      type: 'shape',
+      shapeKind: 'diamond',
+      position: { x: 566, y: 1871 },
+      size: { width: 242, height: 116 },
+      text: '满足发布标准吗？',
+      style: {},
+    }
+    const failBox: CanvasElement = {
+      id: 'fail-47',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 693.5, y: 2043 },
+      size: { width: 272, height: 46 },
+      text: '未达标：补齐差距项',
+      style: {},
+    }
+    const { registry, store, ctx } = setup([decision, failBox])
+    const result = await registry.execute(
+      {
+        callId: 'conn-47-wide',
+        toolName: 'connect_elements',
+        input: {
+          connections: [{ fromId: 'decision-47', toId: 'fail-47', text: '未达标' }],
+        },
+      },
+      ctx,
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const created = store.getDocument().elements[result.affectedIds[0]!] as ConnectorElement
+    expect(created.fromAnchor).toBe('bottom')
+    expect(created.toAnchor).toBe('top')
+  })
 })

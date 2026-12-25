@@ -63,4 +63,31 @@ describe('generate_image', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.message).toContain('COMFYUI_BASE_URL')
   })
+
+  it('透传 ctx.signal 到 fetch 并在已中止时直接失败', async () => {
+    const controller = new AbortController()
+    let seenSignal: AbortSignal | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        seenSignal = init?.signal ?? undefined
+        return new Response(JSON.stringify({ url: '/api/generated/img-2.png' }), { status: 200 })
+      }),
+    )
+    const registry = createBuiltinToolRegistry()
+    const ok = await registry.execute(
+      { callId: 'g-sig-1', toolName: 'generate_image', input: { prompt: 'poster' } },
+      { ...ctx, signal: controller.signal },
+    )
+    expect(ok.ok).toBe(true)
+    expect(seenSignal).toBe(controller.signal)
+
+    controller.abort()
+    const aborted = await registry.execute(
+      { callId: 'g-sig-2', toolName: 'generate_image', input: { prompt: 'poster' } },
+      { ...ctx, signal: controller.signal },
+    )
+    expect(aborted.ok).toBe(false)
+    if (!aborted.ok) expect(aborted.code).toBe('execution_failed')
+  })
 })

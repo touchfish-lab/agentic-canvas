@@ -9,6 +9,8 @@ import {
 } from '../../shared/element'
 import { createBuiltinToolRegistry } from '../builtin'
 import { inspectCanvasDocument, withoutBusinessReturns } from '../insights/rule-engine'
+import { spatialWarnings } from '../insights/spatialWarnings'
+import { isExtremeConnectorDetour, crosses, routeEdge } from '../../canvas/layout/spatial'
 import type { ToolExecutionContext, ToolStorePort } from '../registry'
 import { createTempIdScope } from '../temp-id'
 
@@ -466,5 +468,132 @@ describe('inspect_canvas 只读工具接入 ToolRegistry', () => {
       ctx,
     )
     expect(bad).toMatchObject({ ok: false, code: 'invalid_params' })
+  })
+
+  it('spatialWarnings 与 inspectCanvasDocument 均检出反向显式锚点与极端绕行，且建议不含元素 ID', () => {
+    const decision: ShapeElement = {
+      ...makeShape('el-dec-001', '满足发布标准吗', 566, 1871),
+      shapeKind: 'diamond',
+      size: { width: 242, height: 116 },
+    }
+    const target: ShapeElement = {
+      ...makeShape('el-tgt-002', '未达标补齐差距项', 693.5, 2043),
+      size: { width: 272, height: 46 },
+    }
+    const inverted: ConnectorElement = {
+      ...makeConnector('el-inv-003', 'el-dec-001', 'el-tgt-002'),
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      text: '未达标',
+    }
+    const doc = makeDoc([decision, target, inverted])
+
+    const warns = spatialWarnings(doc)
+    expect(warns).toContainEqual(
+      expect.objectContaining({
+        kind: '连线锚点反向',
+        elements: expect.arrayContaining([expect.objectContaining({ id: 'el-inv-003' })]),
+      }),
+    )
+
+    const report = inspectCanvasDocument(doc)
+    expect(report.score).toBeLessThan(100)
+    const finding = report.findings.find((f) => f.kind === 'overlapping-elements')
+    expect(finding).toBeDefined()
+    expect(finding?.elementIds).toContain('el-inv-003')
+    expect(finding?.repairElementIds).toEqual(expect.arrayContaining(['el-dec-001', 'el-tgt-002']))
+    expect(finding?.detail).toContain('锚点方向与节点位置相反')
+    expect(finding?.detail).not.toContain('el-')
+    expect(finding?.suggestion).not.toContain('el-')
+
+    // 极端绕行工具函数：150px 曼哈顿距离却绕行 4292px 触发告警；宽卡片正常绕过障碍不误报
+    expect(
+      isExtremeConnectorDetour(
+        [
+          { x: 380, y: 388 },
+          { x: 380, y: 2569 },
+          { x: 340, y: 2569 },
+          { x: 340, y: 498 },
+        ],
+        { position: { x: 380, y: 340 }, size: { width: 320, height: 96 } },
+        { position: { x: 0, y: 450 }, size: { width: 340, height: 96 } },
+      ),
+    ).toBe(true)
+    expect(
+      isExtremeConnectorDetour(
+        [
+          { x: 370.5, y: 740 },
+          { x: 370.5, y: 764 },
+          { x: 24, y: 764 },
+          { x: 24, y: 930 },
+          { x: 370.5, y: 930 },
+          { x: 370.5, y: 954 },
+        ],
+        { position: { x: 48, y: 598 }, size: { width: 645, height: 142 } },
+        { position: { x: 48, y: 954 }, size: { width: 645, height: 142 } },
+      ),
+    ).toBe(false)
+  })
+
+  it('连线仅经过菱形与圆形外接盒空白角而不穿入内部时，空间快检与体检引擎均不误报', () => {
+    const diamondNode: ShapeElement = {
+      ...makeShape('dia', '判断菱形', 200, 100),
+      shapeKind: 'diamond',
+      size: { width: 200, height: 200 },
+    }
+    const fromA = { ...makeShape('from-a', '左侧起点', 20, 85), size: { width: 120, height: 60 } }
+    const toB = { ...makeShape('to-b', '上方终点', 180, 0), size: { width: 120, height: 60 } }
+    const edgeDia: ConnectorElement = {
+      ...makeConnector('e-dia', 'from-a', 'to-b'),
+      fromAnchor: 'right',
+      toAnchor: 'bottom',
+    }
+
+    const circleNode: ShapeElement = {
+      ...makeShape('cir', '圆形节点', 580, 100),
+      shapeKind: 'circle',
+      size: { width: 200, height: 200 },
+    }
+    const fromC = { ...makeShape('from-c', '中间起点', 480, 85), size: { width: 80, height: 60 } }
+    const toD = { ...makeShape('to-d', '右侧终点', 560, 0), size: { width: 80, height: 60 } }
+    const edgeCir: ConnectorElement = {
+      ...makeConnector('e-cir', 'from-c', 'to-d'),
+      fromAnchor: 'right',
+      toAnchor: 'bottom',
+    }
+
+    // 接入连通图，避免触发 isolated-node
+    const linkDia: ConnectorElement = {
+      ...makeConnector('e-join-dia', 'to-b', 'dia'),
+      fromAnchor: 'right',
+      toAnchor: 'top',
+    }
+    const linkCir: ConnectorElement = {
+      ...makeConnector('e-join-cir', 'to-d', 'cir'),
+      fromAnchor: 'right',
+      toAnchor: 'top',
+    }
+    const doc = makeDoc([
+      fromA,
+      toB,
+      diamondNode,
+      fromC,
+      toD,
+      circleNode,
+      edgeDia,
+      edgeCir,
+      linkDia,
+      linkCir,
+    ])
+
+    // 确认两条路径确实经过矩形外接盒空白角（外接盒 crosses 为真），但不进入图形内部
+    const pathDia = routeEdge(edgeDia, doc.elements)
+    const pathCir = routeEdge(edgeCir, doc.elements)
+    expect(pathDia.some((p, i) => i > 0 && crosses(pathDia[i - 1]!, p, diamondNode))).toBe(true)
+    expect(pathCir.some((p, i) => i > 0 && crosses(pathCir[i - 1]!, p, circleNode))).toBe(true)
+
+    expect(spatialWarnings(doc)).toEqual([])
+    const report = inspectCanvasDocument(doc)
+    expect(report.findings.filter((f) => f.kind === 'overlapping-elements')).toEqual([])
   })
 })

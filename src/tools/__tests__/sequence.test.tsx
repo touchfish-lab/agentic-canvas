@@ -418,4 +418,58 @@ describe('时序场景的真实事务', () => {
     })
     expect(store.getDocument()).toBe(before)
   })
+
+  it('在已有思维导图场景下方用 placement=below 续画时序图后，仍可原地追加消息', async () => {
+    const store = createCanvasStore()
+    const { panelDeps } = createAppAssembly(store)
+    const mindmap = await panelDeps.executeTool(
+      {
+        toolName: 'create_scene',
+        callId: 'mindmap-first',
+        input: {
+          template: 'mindmap',
+          title: '已有导图',
+          root: '核心主题',
+          branches: [{ label: '分支一' }, { label: '分支二' }],
+        },
+      },
+      'ep-1',
+    )
+    if (!mindmap.ok) throw new Error(mindmap.message)
+    const mindmapScene = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'scene',
+    )!
+
+    const seqCreate = await panelDeps.executeTool(
+      {
+        toolName: 'create_scene',
+        callId: 'seq-below',
+        input: { ...login, placement: 'below' },
+      },
+      'ep-2',
+    )
+    if (!seqCreate.ok) throw new Error(seqCreate.message)
+    const seqScene = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'scene' && el.id !== mindmapScene.id,
+    )!
+    expect(seqScene.position.y).toBeGreaterThanOrEqual(
+      mindmapScene.position.y + mindmapScene.size.height + 80,
+    )
+
+    const appended = await panelDeps.executeTool(
+      {
+        toolName: 'reflow_scene',
+        callId: 'seq-append',
+        input: { sceneId: seqScene.id, appendMessages: refresh },
+      },
+      'ep-3',
+    )
+    if (!appended.ok) throw new Error(appended.message)
+    const after = store.getDocument().elements
+    expect(after[mindmapScene.id]).toEqual(mindmapScene)
+    expect(after[seqScene.id]!.position).toEqual(seqScene.position)
+    expect(after[seqScene.id]).toMatchObject({
+      spec: { messages: [...login.messages, ...refresh] },
+    })
+  })
 })

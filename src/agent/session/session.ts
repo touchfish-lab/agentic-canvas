@@ -1,6 +1,12 @@
 /** AgentSession:单一 append-only 事件源;UI/上下文从 events 派生。 */
 
-import { loadSessionEvents, saveSessionEvents, clearSessionEvents } from './storage'
+import type { AgentHistoryThinkingBlock } from '../../shared/agent-runtime'
+import {
+  loadSessionEvents,
+  saveSessionEvents,
+  clearSessionEvents,
+  trimSessionEventsToLimit,
+} from './storage'
 import { clearLegacyThread, migrateLegacyThread } from './migrate'
 import type { AgentSessionEvent, AgentSessionEventInput } from './types'
 
@@ -17,15 +23,24 @@ function nextEventId(): string {
   return `event-${Date.now()}-${seq}`
 }
 
-function isSurfaceEventKind(kind: AgentSessionEvent['kind']): boolean {
-  return (
-    kind === 'user' ||
-    kind === 'assistant' ||
-    kind === 'tool-call' ||
-    kind === 'tool-result' ||
-    kind === 'canvas' ||
-    kind === 'compaction'
-  )
+function isSurfaceEvent(event: AgentSessionEvent): boolean {
+  switch (event.kind) {
+    case 'user':
+    case 'assistant':
+    case 'tool-call':
+    case 'tool-result':
+    case 'canvas':
+    case 'compaction':
+      return true
+    case 'thinking':
+      return (
+        (event.toolCallIds !== undefined && event.toolCallIds.length > 0) ||
+        (event.signature !== undefined && event.signature !== '') ||
+        (event.thinkingBlocks !== undefined && event.thinkingBlocks.length > 0)
+      )
+    default:
+      return false
+  }
 }
 
 export interface AgentSessionPersistenceHooks {
@@ -84,24 +99,74 @@ export class AgentSession {
     return event
   }
 
+  /**
+   * 为当前步刚写入的 thinking 事件补充 toolCallIds / signature / thinkingBlocks 元数据；
+   * 若本步仅有不可见思考块（如 redacted_thinking）而未曾写入 thinking 事件，则补写一条元数据事件。
+   */
+  annotateLatestThinking(
+    turnId: string,
+    meta: {
+      readonly toolCallIds: readonly string[]
+      readonly reasoningContent?: string
+      readonly signature?: string
+      readonly thinkingBlocks?: readonly AgentHistoryThinkingBlock[]
+    },
+  ): AgentSessionEvent | undefined {
+    for (let index = this.items.length - 1; index >= 0; index -= 1) {
+      const entry = this.items[index]!
+      if (entry.turnId !== turnId) {
+        if (entry.kind === 'user' || entry.kind === 'turn') break
+        continue
+      }
+      if (entry.kind === 'tool-call' || entry.kind === 'user') break
+      if (entry.kind === 'thinking') {
+        const mergedText = entry.text !== '' ? entry.text : (meta.reasoningContent ?? '')
+        const updated: AgentSessionEvent = {
+          ...entry,
+          text: mergedText,
+          ...(meta.toolCallIds.length > 0 ? { toolCallIds: [...meta.toolCallIds] } : {}),
+          ...(meta.signature !== undefined ? { signature: meta.signature } : {}),
+          ...(meta.thinkingBlocks !== undefined && meta.thinkingBlocks.length > 0
+            ? { thinkingBlocks: [...meta.thinkingBlocks] }
+            : {}),
+        }
+        this.items[index] = updated
+        this.dirty = true
+        this.rebuildSurface()
+        return updated
+      }
+    }
+
+    const hasMetadata =
+      (meta.reasoningContent !== undefined && meta.reasoningContent !== '') ||
+      (meta.signature !== undefined && meta.signature !== '') ||
+      (meta.thinkingBlocks !== undefined && meta.thinkingBlocks.length > 0)
+    if (!hasMetadata) return undefined
+
+    return this.append({
+      kind: 'thinking',
+      turnId,
+      text: meta.reasoningContent ?? '',
+      ...(meta.toolCallIds.length > 0 ? { toolCallIds: [...meta.toolCallIds] } : {}),
+      ...(meta.signature !== undefined ? { signature: meta.signature } : {}),
+      ...(meta.thinkingBlocks !== undefined && meta.thinkingBlocks.length > 0
+        ? { thinkingBlocks: [...meta.thinkingBlocks] }
+        : {}),
+    })
+  }
+
   events(): readonly AgentSessionEvent[] {
     return [...this.items]
   }
 
   /**
-   * 事件上限 1000;优先从某个 user 事件(新 turn 起点)截断,
-   * 避免历史从 tool-call 中间开始,provider 侧出现孤立 tool 消息。
+   * 事件上限 1000;仅认非 steer 的 user 事件为轮次起点，且绝不切断 tool-call/tool-result 配对。
    */
   private trimToTurnBoundary(): void {
-    if (this.items.length <= 1000) return
-    const excess = this.items.length - 1000
-    let cut = excess
-    while (cut < this.items.length) {
-      if (this.items[cut]?.kind === 'user') break
-      cut += 1
-    }
-    if (cut >= this.items.length) cut = excess
-    this.items.splice(0, cut)
+    const trimmed = trimSessionEventsToLimit(this.items)
+    if (trimmed.length === this.items.length) return
+    this.items.length = 0
+    this.items.push(...trimmed)
   }
 
   /** 当前 model-visible surface;compaction 已 shadow 的旧节点不在这里。 */
@@ -122,7 +187,7 @@ export class AgentSession {
         const index = insertAt >= 0 ? Math.min(insertAt, kept.length) : kept.length
         kept.splice(index, 0, event.id)
         surface = kept
-      } else if (isSurfaceEventKind(event.kind)) {
+      } else if (isSurfaceEvent(event)) {
         surface.push(event.id)
       }
     }

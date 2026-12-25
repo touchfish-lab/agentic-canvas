@@ -101,6 +101,8 @@ export type AgentEvent =
       readonly compactedMessages: number
       readonly tokensBefore: number
       readonly tokensAfter: number
+      /** false 表示仅本次请求临时降级，不持久化覆盖长期会话历史 */
+      readonly durable?: boolean
     }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +126,11 @@ export interface AgentHistoryToolCall {
   readonly input: Readonly<Record<string, unknown>>
 }
 
+/** Anthropic 等供应商的签名思考块（用于跨会话重试恢复）。 */
+export type AgentHistoryThinkingBlock =
+  | { readonly type: 'thinking'; readonly thinking: string; readonly signature: string }
+  | { readonly type: 'redacted_thinking'; readonly data: string }
+
 /** provider 无关的历史消息。 */
 export type AgentHistoryMessage =
   | { readonly role: 'user'; readonly content: string; readonly images?: readonly AgentImage[] }
@@ -131,6 +138,10 @@ export type AgentHistoryMessage =
       readonly role: 'assistant'
       readonly content: string
       readonly toolCalls?: readonly AgentHistoryToolCall[]
+      /** DeepSeek 等推理模型关联本步工具调用的思考内容，供重试与重挂载恢复 */
+      readonly reasoningContent?: string
+      /** Anthropic extended thinking 签名思考块，供重试与重挂载恢复 */
+      readonly thinkingBlocks?: readonly AgentHistoryThinkingBlock[]
     }
   | {
       readonly role: 'tool'
@@ -151,6 +162,8 @@ export interface ConversationInput {
   readonly context?: string
   /** 与 context 对应的 hash,用于 request trace。 */
   readonly contextHash?: string
+  /** 是否为重试上一轮指令:避免向模型重复追加用户消息 */
+  readonly isRetry?: boolean
 }
 
 /** 统一 Runtime 接口:面板与工具执行层只依赖此抽象。 */
@@ -185,6 +198,12 @@ export interface AgentRuntime {
    * 可选:Mock/不支持动态上下文的实现可以忽略;ProviderRuntime 会在下一 step 使用新值。
    */
   updateContext?(context: string | undefined, hash?: string): void
+
+  /** 注入本轮取消信号（按轮次中止上游请求）。 */
+  setAbortSignal?(signal: AbortSignal | undefined): void
+
+  /** 按身份清理取消信号，避免旧轮收尾抹除新轮信号。 */
+  clearAbortSignal?(signal: AbortSignal | undefined): void
 }
 
 // ---------------------------------------------------------------------------

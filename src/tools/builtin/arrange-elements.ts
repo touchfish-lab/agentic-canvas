@@ -1,7 +1,11 @@
 /** arrange_elements 按网格、行列或有向依赖整理选定元素，一条事务只改位置。 */
 
 import { directedConnectors } from '../../canvas/layout/connectorDirection'
-import { computeFlowLayoutUpdates } from '../../canvas/layout/dagArrange'
+import {
+  computeConnectorAnchorUpdates,
+  computeFlowLayoutUpdates,
+  type ConnectorAnchorUpdate,
+} from '../../canvas/layout/dagArrange'
 import { keepGridInFrames } from '../../canvas/layout/partitionGrid'
 import { overlaps } from '../../canvas/layout/spatial'
 import { createHlc } from '../../shared/transaction'
@@ -67,6 +71,7 @@ function invalid(call: ToolCall, message: string, path: string): ToolExecutionFa
 interface Arrangement {
   readonly targets: readonly CanvasElement[]
   readonly positions: ReadonlyMap<string, { x: number; y: number }>
+  readonly connectorUpdates: readonly ConnectorAnchorUpdate[]
   readonly layout: ArrangeLayout
 }
 
@@ -90,6 +95,31 @@ function flowColumns(cards: readonly CanvasElement[], width: number, height: num
       best = cols
   }
   return best
+}
+
+function hasUniformInternalFlowAxis(
+  elements: Readonly<Record<string, CanvasElement>>,
+  selectedIds: ReadonlySet<string>,
+): boolean {
+  let axisPair: string | null = null
+  let count = 0
+  for (const el of Object.values(elements)) {
+    if (el.type !== 'connector' || !selectedIds.has(el.fromId) || !selectedIds.has(el.toId))
+      continue
+    const from = el.fromAnchor
+    const to = el.toAnchor
+    const isAxisPair =
+      (from === 'bottom' && to === 'top') ||
+      (from === 'top' && to === 'bottom') ||
+      (from === 'right' && to === 'left') ||
+      (from === 'left' && to === 'right')
+    if (!isAxisPair) return false
+    const key = `${from}->${to}`
+    if (axisPair === null) axisPair = key
+    else if (axisPair !== key) return false
+    count += 1
+  }
+  return count >= 2
 }
 
 /** 仅起点有箭头时，实际依赖从 toId 指向 fromId。无向、双向边仍参与几何检查。 */
@@ -184,9 +214,25 @@ function arrangeFlow(
     if (after < 0 && isRetryLoop(edge, outgoing)) continue
     return reject('重排会改变跨选区依赖方向，请一并选择关联节点并核对 ' + edge.id)
   }
+  const connectorUpdates = computeConnectorAnchorUpdates(
+    projected,
+    selected,
+    horizontal ? 'LR' : 'TB',
+  )
+  for (const { elementId, patch } of connectorUpdates) {
+    const existing = projected[elementId]
+    if (existing !== undefined) {
+      projected[elementId] = { ...existing, ...patch } as CanvasElement
+    }
+  }
   const conflict = flowConnectorConflict(projected, selected)
   if (conflict) return reject('重排后连线或标签与卡片冲突，请核对 ' + conflict.id)
-  return { targets: targets.filter((n) => positions.has(n.id)), positions, layout }
+  return {
+    targets: targets.filter((n) => positions.has(n.id)),
+    positions,
+    connectorUpdates,
+    layout,
+  }
 }
 
 function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolExecutionFailure {
@@ -233,17 +279,19 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
   const cellWidth = Math.max(...targets.map((element) => element.size.width))
   const cellHeight = Math.max(...targets.map((element) => element.size.height))
   const columnsInput = call.input.columns
+  const flowGrid =
+    layout === 'grid' &&
+    columnsInput === undefined &&
+    targets.length >= 5 &&
+    Object.values(document.elements).some(
+      (n) => n.type === 'connector' && seen.has(n.fromId) && seen.has(n.toId),
+    )
   let columns: number
   if (layout === 'row') columns = targets.length
   else if (layout === 'column') columns = 1
   else if (columnsInput !== undefined)
     columns = typeof columnsInput === 'number' ? columnsInput : NaN
   else {
-    const flowGrid =
-      targets.length >= 5 &&
-      Object.values(document.elements).some(
-        (n) => n.type === 'connector' && seen.has(n.fromId) && seen.has(n.toId),
-      )
     columns = flowGrid
       ? flowColumns(targets, cellWidth, cellHeight, gap)
       : Math.ceil(Math.sqrt(targets.length))
@@ -290,23 +338,43 @@ function arrange(call: ToolCall, ctx: ToolExecutionContext): Arrangement | ToolE
       }
     }
   }
+  const projected: Record<string, CanvasElement> = { ...document.elements }
+  for (const node of targets) {
+    const nextPosition = positions.get(node.id)
+    if (nextPosition !== undefined) {
+      projected[node.id] = { ...node, position: nextPosition }
+    }
+  }
+  const preserveUniformFlow = flowGrid && hasUniformInternalFlowAxis(document.elements, seen)
+  const connectorUpdates = computeConnectorAnchorUpdates(projected, seen).filter((update) => {
+    if (!preserveUniformFlow) return true
+    const edge = projected[update.elementId]
+    return !(edge?.type === 'connector' && seen.has(edge.fromId) && seen.has(edge.toId))
+  })
   if (adaptiveGrid) {
     // 未移动的分区不应被标为 AI 改动。预览与写入使用同一份实际目标。
     const moved = targets.filter(({ id, position }) => {
       const next = positions.get(id)!
       return next.x !== position.x || next.y !== position.y
     })
-    return { targets: moved, positions, layout }
+    return { targets: moved, positions, connectorUpdates, layout }
   }
-  return { targets, positions, layout }
+  return { targets, positions, connectorUpdates, layout }
 }
 
 function transactionFor(ctx: ToolExecutionContext, result: Arrangement): AttributedTransaction {
-  const operations: CanvasOperation[] = result.targets.map((element) => ({
-    kind: 'update',
-    elementId: element.id,
-    patch: { position: result.positions.get(element.id) ?? element.position },
-  }))
+  const operations: CanvasOperation[] = [
+    ...result.targets.map((element) => ({
+      kind: 'update' as const,
+      elementId: element.id,
+      patch: { position: result.positions.get(element.id) ?? element.position },
+    })),
+    ...result.connectorUpdates.map((update) => ({
+      kind: 'update' as const,
+      elementId: update.elementId,
+      patch: update.patch,
+    })),
+  ]
   return {
     id: createId('arrange'),
     origin: 'agent',
@@ -321,7 +389,7 @@ export const arrangeElementsHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
     const result = arrange(call, ctx)
     if ('ok' in result) return result
-    if (result.targets.length === 0)
+    if (result.targets.length === 0 && result.connectorUpdates.length === 0)
       return {
         ok: true,
         toolName: arrangeElementsTool.name,
@@ -331,13 +399,20 @@ export const arrangeElementsHandler: BuiltinToolHandler = {
       }
     const transaction = transactionFor(ctx, result)
     ctx.store.apply(transaction)
+    const affectedIds = [
+      ...result.targets.map((element) => element.id),
+      ...result.connectorUpdates.map((update) => update.elementId),
+    ]
     return {
       ok: true,
       toolName: arrangeElementsTool.name,
       callId: call.callId,
-      affectedIds: result.targets.map((element) => element.id),
+      affectedIds,
       transaction,
-      summary: `已按 ${result.layout} 整理 ${result.targets.length} 个元素`,
+      summary:
+        result.targets.length > 0
+          ? `已按 ${result.layout} 整理 ${result.targets.length} 个元素`
+          : `已按 ${result.layout} 刷新 ${result.connectorUpdates.length} 条连线锚点`,
     }
   },
 
@@ -350,11 +425,18 @@ export const arrangeElementsHandler: BuiltinToolHandler = {
         toolName: arrangeElementsTool.name,
         callId: call.callId,
         creates: [],
-        updates: result.targets.map((element) => ({
-          id: element.id,
-          type: element.type,
-          data: { position: result.positions.get(element.id) },
-        })),
+        updates: [
+          ...result.targets.map((element) => ({
+            id: element.id,
+            type: element.type,
+            data: { position: result.positions.get(element.id) },
+          })),
+          ...result.connectorUpdates.map((update) => ({
+            id: update.elementId,
+            type: 'connector',
+            data: update.patch,
+          })),
+        ],
         deletes: [],
       },
     }

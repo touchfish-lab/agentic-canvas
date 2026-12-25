@@ -383,4 +383,87 @@ describe('AgentHarness', () => {
     release()
     await collect(stream).catch(() => [])
   })
+
+  it('缺少 @ 引用预检报错标记为 retryable: false 且保留之前的 lastInput', async () => {
+    const runtime = createRuntime([{ kind: 'say', text: '不应执行' }])
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async (toolCall) => success(toolCall),
+      initialLastInput: { text: '只改这个节点' },
+    })
+
+    const retryStream = harness.retry()
+    expect(retryStream).not.toBeNull()
+    const events = await collect(retryStream!)
+    expect(events.at(-1)).toMatchObject({
+      kind: 'turn-failed',
+      retryable: false,
+      message: expect.stringContaining('缺少引用记录'),
+    })
+    expect(harness.canRetry()).toBe(true)
+  })
+
+  it('clearAbortSignal 按身份清理，旧轮收尾不抹除后续新轮注入的取消信号', async () => {
+    const signals: Array<AbortSignal | undefined> = []
+    const cleared: Array<AbortSignal | undefined> = []
+    const runtime = {
+      tools: () => [],
+      resume: () => {},
+      setAbortSignal: (signal: AbortSignal | undefined) => {
+        signals.push(signal)
+      },
+      clearAbortSignal: (signal: AbortSignal | undefined) => {
+        cleared.push(signal)
+      },
+      async *converse() {
+        yield { kind: 'turn-done' as const }
+      },
+    } as unknown as AgentHarnessDeps['runtime']
+    const harness = new AgentHarness({ runtime, executeTool: async (c) => success(c) })
+
+    await collect(harness.send('第一轮'))
+    expect(signals).toHaveLength(1)
+    expect(cleared).toHaveLength(1)
+    expect(cleared[0]).toBe(signals[0])
+  })
+
+  it('harness.retry() 向 ProviderRuntime 透传 isRetry: true，不向模型重复追加 user 消息', async () => {
+    const receivedMessages: Array<readonly { role: string; content: string }[]> = []
+    let attempt = 0
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        attempt += 1
+        receivedMessages.push(request.messages.map((m) => ({ role: m.role, content: m.content })))
+        if (attempt === 1) {
+          throw new Error('首轮网络抖动')
+        }
+        yield { kind: 'text-delta' as const, text: '重试完成' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', {
+      list: () => [],
+      execute: async () => {
+        throw new Error('no')
+      },
+      dryRun: async () => {
+        throw new Error('no')
+      },
+    })
+    const harness = new AgentHarness({
+      runtime,
+      executeTool: async (c) => success(c),
+      history: () => [{ role: 'user', content: '画一个架构图' }],
+      writeMode: 'ask',
+    })
+
+    const firstEvents = await collect(harness.send('画一个架构图'))
+    expect(firstEvents[0]).toMatchObject({ kind: 'turn-started', writeMode: 'ask' })
+    const retryStream = harness.retry()
+    expect(retryStream).not.toBeNull()
+    const retryEvents = await collect(retryStream!)
+    expect(retryEvents[0]).toMatchObject({ kind: 'turn-started', retry: true, writeMode: 'ask' })
+    expect(receivedMessages[1]).toEqual([{ role: 'user', content: '画一个架构图' }])
+  })
 })

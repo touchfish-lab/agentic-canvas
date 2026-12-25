@@ -6,7 +6,15 @@
  * 结果围绕原选区包围盒中心摆放，允许画布向四周扩张。
  */
 
-import type { CanvasElement } from '../../shared/element'
+import type { AnchorPosition, CanvasElement, ConnectorElement } from '../../shared/element'
+import {
+  computeConnectorEndpoints,
+  computeElementBoundingBox,
+  hasInvertedConcreteAnchors,
+  isConcreteConnectorSide,
+  resolveConnectorSides,
+  type ConnectorSide,
+} from '../../shared/geometry'
 import { compactColumns, foldedCell } from './compactGrid'
 
 export type FlowArrangeDirection = 'LR' | 'TB'
@@ -15,6 +23,16 @@ export interface FlowLayoutUpdate {
   readonly elementId: string
   readonly patch: {
     readonly position: { readonly x: number; readonly y: number }
+  }
+}
+
+export interface ConnectorAnchorUpdate {
+  readonly elementId: string
+  readonly patch: {
+    readonly fromAnchor?: AnchorPosition
+    readonly toAnchor?: AnchorPosition
+    readonly position: { readonly x: number; readonly y: number }
+    readonly size: { readonly width: number; readonly height: number }
   }
 }
 
@@ -403,4 +421,128 @@ function insertSorted(queue: string[], id: string): void {
   const index = queue.findIndex((item) => item > id)
   if (index === -1) queue.push(id)
   else queue.splice(index, 0, id)
+}
+
+function desiredLayeredSides(
+  from: CanvasElement,
+  to: CanvasElement,
+  direction: FlowArrangeDirection,
+): { readonly fromSide: ConnectorSide; readonly toSide: ConnectorSide } {
+  const boxFrom = computeElementBoundingBox(from)
+  const boxTo = computeElementBoundingBox(to)
+  if (direction === 'TB') {
+    if (boxFrom.y + boxFrom.height <= boxTo.y) return { fromSide: 'bottom', toSide: 'top' }
+    if (boxTo.y + boxTo.height <= boxFrom.y) return { fromSide: 'top', toSide: 'bottom' }
+  } else {
+    if (boxFrom.x + boxFrom.width <= boxTo.x) return { fromSide: 'right', toSide: 'left' }
+    if (boxTo.x + boxTo.width <= boxFrom.x) return { fromSide: 'left', toSide: 'right' }
+  }
+  return resolveConnectorSides(from, to)
+}
+
+function isConcreteAnchorMisaligned(
+  from: CanvasElement,
+  to: CanvasElement,
+  fromAnchor: AnchorPosition | undefined,
+  toAnchor: AnchorPosition | undefined,
+): boolean {
+  if (hasInvertedConcreteAnchors(from, to, fromAnchor, toAnchor)) return true
+  const boxFrom = computeElementBoundingBox(from)
+  const boxTo = computeElementBoundingBox(to)
+  const gapX =
+    boxFrom.x + boxFrom.width <= boxTo.x
+      ? boxTo.x - (boxFrom.x + boxFrom.width)
+      : boxTo.x + boxTo.width <= boxFrom.x
+        ? boxFrom.x - (boxTo.x + boxTo.width)
+        : 0
+  const gapY =
+    boxFrom.y + boxFrom.height <= boxTo.y
+      ? boxTo.y - (boxFrom.y + boxFrom.height)
+      : boxTo.y + boxTo.height <= boxFrom.y
+        ? boxFrom.y - (boxTo.y + boxTo.height)
+        : 0
+  const dx = boxTo.x + boxTo.width / 2 - (boxFrom.x + boxFrom.width / 2)
+  const dy = boxTo.y + boxTo.height / 2 - (boxFrom.y + boxFrom.height / 2)
+  const pointsAway = (side: ConnectorSide, deltaX: number, deltaY: number) => {
+    if (side === 'right') return deltaX < -1
+    if (side === 'left') return deltaX > 1
+    if (side === 'bottom') return deltaY < -1
+    return deltaY > 1
+  }
+  if (isConcreteConnectorSide(fromAnchor) && pointsAway(fromAnchor, dx, dy)) {
+    if (gapY > 0 && gapX <= 0 && (fromAnchor === 'top' || fromAnchor === 'bottom')) return true
+    if (gapX > 0 && gapY <= 0 && (fromAnchor === 'left' || fromAnchor === 'right')) return true
+  }
+  if (isConcreteConnectorSide(toAnchor) && pointsAway(toAnchor, -dx, -dy)) {
+    if (gapY > 0 && gapX <= 0 && (toAnchor === 'top' || toAnchor === 'bottom')) return true
+    if (gapX > 0 && gapY <= 0 && (toAnchor === 'left' || toAnchor === 'right')) return true
+  }
+  return false
+}
+
+/**
+ * 节点重排后刷新受影响的过期显式连线锚点并同步更新连线投影包围盒。
+ * 选区内边按重排方向对齐，跨选区自由边仅在移动导致锚点反向或失配时刷新，
+ * 保留 auto/center 与已经符合新布局方向的连线，避免无关事务噪音。
+ */
+export function computeConnectorAnchorUpdates(
+  elements: Readonly<Record<string, CanvasElement>>,
+  selectedIds: ReadonlySet<string>,
+  direction?: FlowArrangeDirection,
+): ConnectorAnchorUpdate[] {
+  const connectors = Object.values(elements)
+    .filter((el): el is ConnectorElement => {
+      if (el.type !== 'connector') return false
+      const fromIn = selectedIds.has(el.fromId)
+      const toIn = selectedIds.has(el.toId)
+      if (fromIn && toIn) return true
+      return (fromIn || toIn) && !el.sceneId
+    })
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+
+  const updates: ConnectorAnchorUpdate[] = []
+  for (const edge of connectors) {
+    const hasFrom = isConcreteConnectorSide(edge.fromAnchor)
+    const hasTo = isConcreteConnectorSide(edge.toAnchor)
+    if (!hasFrom && !hasTo) continue
+    const from = elements[edge.fromId]
+    const to = elements[edge.toId]
+    if (from === undefined || to === undefined) continue
+
+    const bothSelected = selectedIds.has(edge.fromId) && selectedIds.has(edge.toId)
+    const desired =
+      bothSelected && direction !== undefined
+        ? desiredLayeredSides(from, to, direction)
+        : isConcreteAnchorMisaligned(from, to, edge.fromAnchor, edge.toAnchor)
+          ? resolveConnectorSides(from, to)
+          : null
+    if (desired === null) continue
+
+    const nextFromAnchor = hasFrom ? desired.fromSide : edge.fromAnchor
+    const nextToAnchor = hasTo ? desired.toSide : edge.toAnchor
+    if (nextFromAnchor === edge.fromAnchor && nextToAnchor === edge.toAnchor) continue
+
+    const endpoints = computeConnectorEndpoints(
+      from,
+      to,
+      nextFromAnchor ?? 'auto',
+      nextToAnchor ?? 'auto',
+    )
+    updates.push({
+      elementId: edge.id,
+      patch: {
+        ...(nextFromAnchor === undefined ? {} : { fromAnchor: nextFromAnchor }),
+        ...(nextToAnchor === undefined ? {} : { toAnchor: nextToAnchor }),
+        position: {
+          x: Math.min(endpoints.from.x, endpoints.to.x),
+          y: Math.min(endpoints.from.y, endpoints.to.y),
+        },
+        size: {
+          width: Math.abs(endpoints.to.x - endpoints.from.x),
+          height: Math.abs(endpoints.to.y - endpoints.from.y),
+        },
+      },
+    })
+  }
+  return updates
 }

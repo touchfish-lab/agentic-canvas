@@ -94,7 +94,15 @@ function mergeImages(groups: readonly ResearchGroup[]): WebImage[] {
 
 export const researchWebHandler: BuiltinToolHandler = {
   async execute(call: ToolCall, ctx: ToolExecutionContext): Promise<ToolExecutionResult> {
-    void ctx
+    if (ctx.signal?.aborted) {
+      return {
+        ok: false,
+        toolName: researchWebTool.name,
+        callId: call.callId,
+        code: 'execution_failed',
+        message: '本轮已停止，资料检索已取消',
+      }
+    }
     const topic = typeof call.input.topic === 'string' ? call.input.topic.trim() : ''
     if (topic === '') return invalid(call, 'topic 必须是非空字符串')
     if (topic.length > 160) return invalid(call, 'topic 不能超过 160 字符')
@@ -122,7 +130,7 @@ export const researchWebHandler: BuiltinToolHandler = {
     // 一次 HTTP 请求携带四组查询;服务端并行执行并返回 groups,避免客户端 4 次往返
     try {
       const queries = entries.map(([, groupQueries]) => groupQueries[0]!)
-      const result = await searchWeb(queries)
+      const result = await searchWeb(queries, fetch, ctx.signal)
       // 服务端的 groups 会按去重后的 query 返回,长度可能小于 4;
       // 按 query 匹配而不是按下标,避免两组 query 撞车后整组错位。
       const groupByQuery = new Map((result.groups ?? []).map((group) => [group.query, group]))
