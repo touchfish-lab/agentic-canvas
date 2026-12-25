@@ -584,4 +584,57 @@ describe('create_scene × 真实 CanvasStore', () => {
     expect(store.getDocument().elements).toEqual({})
     expect(store.getSnapshot().transactions).toHaveLength(0)
   })
+
+  it('时序图在已有其他场景的画布上支持 placement=below 与 placement=auto 续画，无需删除原场景', async () => {
+    const { registry, store, ctx } = setup()
+    const first = await registry.execute(call(input), ctx)
+    expect(first.ok).toBe(true)
+    const existingScene = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'scene',
+    )!
+    const sequenceSpec = {
+      template: 'sequence',
+      title: '订单支付时序',
+      participants: ['客户端', '网关', '支付服务'],
+      messages: [
+        { from: '客户端', to: '网关', text: '提交支付请求' },
+        { from: '网关', to: '支付服务', text: '创建支付单' },
+        { from: '支付服务', to: '网关', text: '返回支付链接', reply: true },
+      ],
+    }
+
+    // 省略 placement 时仍按原有规则拒绝覆盖并提示使用 placement="below"
+    const rejected = await registry.execute(call(sequenceSpec), ctx)
+    expect(rejected).toMatchObject({ ok: false, code: 'invalid_params' })
+    if (!rejected.ok) expect(rejected.message).toContain('placement="below"')
+
+    // placement="below" 续画放到原场景下方 >= 80px，且干跑预览与实际写入完全一致
+    const belowCall = call({ ...sequenceSpec, placement: 'below' })
+    const preview = await registry.dryRun(belowCall, ctx)
+    if (preview.kind !== 'plan') throw new Error('时序图 placement=below 预览失败')
+    const previewPos = preview.plan.creates.find((el) => el.type === 'scene')!.data!.position
+    const belowResult = await registry.execute(belowCall, ctx)
+    if (!belowResult.ok) throw new Error(belowResult.message)
+    const seqBelow = Object.values(store.getDocument().elements).find(
+      (el) => el.type === 'scene' && el.id !== existingScene.id,
+    )!
+    expect(seqBelow.position).toEqual(previewPos)
+    expect(seqBelow.position.y).toBeGreaterThanOrEqual(
+      existingScene.position.y + existingScene.size.height + 80,
+    )
+    expect(store.getDocument().elements[existingScene.id]).toEqual(existingScene)
+
+    // placement="auto" 同样支持为第二张时序图自动寻址不重叠区域
+    const autoResult = await registry.execute(
+      call({ ...sequenceSpec, title: '退款时序', placement: 'auto' }),
+      ctx,
+    )
+    if (!autoResult.ok) throw new Error(autoResult.message)
+    const scenes = Object.values(store.getDocument().elements).filter((el) => el.type === 'scene')
+    expect(scenes).toHaveLength(3)
+    const seqAuto = scenes.find((el) => el.title === '退款时序')!
+    expect(seqAuto.position.y).toBeGreaterThanOrEqual(
+      seqBelow.position.y + seqBelow.size.height + 80,
+    )
+  })
 })

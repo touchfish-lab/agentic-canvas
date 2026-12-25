@@ -400,12 +400,18 @@ function layoutLayered(
         if (fp !== undefined && tp !== undefined && fp.band !== tp.band) {
           conn.fromAnchor ??= tp.band > fp.band ? 'bottom' : 'top'
           conn.toAnchor ??= tp.band > fp.band ? 'top' : 'bottom'
-        } else if (to.position.x >= from.position.x + from.size.width * 0.5) {
+        } else if (to.position.x >= from.position.x + from.size.width) {
           conn.fromAnchor ??= 'right'
           conn.toAnchor ??= 'left'
-        } else if (from.position.x >= to.position.x + to.size.width * 0.5) {
+        } else if (from.position.x >= to.position.x + to.size.width) {
           conn.fromAnchor ??= 'left'
           conn.toAnchor ??= 'right'
+        } else if (to.position.y >= from.position.y + from.size.height) {
+          conn.fromAnchor ??= 'bottom'
+          conn.toAnchor ??= 'top'
+        } else if (from.position.y >= to.position.y + to.size.height) {
+          conn.fromAnchor ??= 'top'
+          conn.toAnchor ??= 'bottom'
         }
       }
       return maxRight
@@ -443,12 +449,18 @@ function layoutLayered(
       const from = byId.get(conn.fromTempId ?? '')
       const to = byId.get(conn.toTempId ?? '')
       if (from === undefined || to === undefined) continue
-      if (to.position.x >= from.position.x + from.size.width * 0.5) {
+      if (to.position.x >= from.position.x + from.size.width) {
         conn.fromAnchor ??= 'right'
         conn.toAnchor ??= 'left'
-      } else if (from.position.x >= to.position.x + to.size.width * 0.5) {
+      } else if (from.position.x >= to.position.x + to.size.width) {
         conn.fromAnchor ??= 'left'
         conn.toAnchor ??= 'right'
+      } else if (to.position.y >= from.position.y + from.size.height) {
+        conn.fromAnchor ??= 'bottom'
+        conn.toAnchor ??= 'top'
+      } else if (from.position.y >= to.position.y + to.size.height) {
+        conn.fromAnchor ??= 'top'
+        conn.toAnchor ??= 'bottom'
       }
     }
     return stageW
@@ -487,12 +499,18 @@ function layoutLayered(
     const from = byId.get(conn.fromTempId ?? '')
     const to = byId.get(conn.toTempId ?? '')
     if (from === undefined || to === undefined) continue
-    if (to.position.y >= from.position.y + from.size.height * 0.5) {
+    if (to.position.y >= from.position.y + from.size.height) {
       conn.fromAnchor ??= 'bottom'
       conn.toAnchor ??= 'top'
-    } else if (from.position.y >= to.position.y + to.size.height * 0.5) {
+    } else if (from.position.y >= to.position.y + to.size.height) {
       conn.fromAnchor ??= 'top'
       conn.toAnchor ??= 'bottom'
+    } else if (to.position.x >= from.position.x + from.size.width) {
+      conn.fromAnchor ??= 'right'
+      conn.toAnchor ??= 'left'
+    } else if (from.position.x >= to.position.x + to.size.width) {
+      conn.fromAnchor ??= 'left'
+      conn.toAnchor ??= 'right'
     }
   }
   return stageW
@@ -729,10 +747,10 @@ function layoutRadial(
       } else if (from.tempId === root.tempId && toSide === 'right') {
         conn.fromAnchor = 'right'
         conn.toAnchor = 'left'
-      } else if (to.position.x >= from.position.x + from.size.width * 0.5) {
+      } else if (to.position.x >= from.position.x + from.size.width) {
         conn.fromAnchor = 'right'
         conn.toAnchor = 'left'
-      } else if (from.position.x >= to.position.x + to.size.width * 0.5) {
+      } else if (from.position.x >= to.position.x + to.size.width) {
         conn.fromAnchor = 'left'
         conn.toAnchor = 'right'
       } else if (to.position.y >= from.position.y) {

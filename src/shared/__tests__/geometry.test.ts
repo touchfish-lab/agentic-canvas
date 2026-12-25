@@ -11,7 +11,10 @@ import {
   computeElementBoundingBox,
   distanceBetweenPoints,
   findNearestElement,
+  hasInvertedConcreteAnchors,
   intersectBoundingBox,
+  resolveConnectorSide,
+  resolveConnectorSides,
 } from '../geometry'
 
 /** 构造矩形图形元素 */
@@ -443,5 +446,90 @@ describe('connector 近邻/重叠回归(评审 B1 指定用例)', () => {
       const end = points[index]!
       expect(start.x === end.x || start.y === end.y).toBe(true)
     }
+  })
+})
+
+describe('分离感知锚点推导与反向锚点路径回归', () => {
+  it('resolveConnectorSide 按节点宽高比归一化，与 computeAnchorPoint auto 保持一致', () => {
+    // 47 元素生命周期画布 Bug #1 精确坐标：菱形决策节点指向右下方矩形节点
+    const decision = diamond('d1', 566, 1871, 242, 116)
+    const target = rect('r1', 693.5, 2043, 272, 46)
+    const decisionCenter = boundingBoxCenter(computeElementBoundingBox(decision))
+    const targetCenter = boundingBoxCenter(computeElementBoundingBox(target))
+
+    expect(resolveConnectorSide(decision, 'auto', targetCenter)).toBe('bottom')
+    expect(resolveConnectorSide(target, 'auto', decisionCenter)).toBe('top')
+
+    const autoEndpoints = computeConnectorEndpoints(decision, target, 'auto', 'auto')
+    expect(autoEndpoints.from.y).toBeGreaterThan(decisionCenter.y)
+    expect(autoEndpoints.to.y).toBeCloseTo(target.position.y)
+  })
+
+  it('resolveConnectorSides 对上下分离且水平重叠的宽卡推导 bottom -> top，对左右分离推导 right -> left', () => {
+    const decision = diamond('d1', 566, 1871, 242, 116)
+    const target = rect('r1', 693.5, 2043, 272, 46)
+    expect(resolveConnectorSides(decision, target)).toEqual({
+      fromSide: 'bottom',
+      toSide: 'top',
+    })
+    expect(resolveConnectorSides(target, decision)).toEqual({
+      fromSide: 'top',
+      toSide: 'bottom',
+    })
+
+    const leftCard = rect('l', 100, 100, 240, 60)
+    const rightCard = rect('r', 420, 130, 240, 60)
+    expect(resolveConnectorSides(leftCard, rightCard)).toEqual({
+      fromSide: 'right',
+      toSide: 'left',
+    })
+  })
+
+  it('hasInvertedConcreteAnchors 识别反向显式对向锚点，不误报正向与 auto 锚点', () => {
+    const decision = diamond('d1', 566, 1871, 242, 116)
+    const target = rect('r1', 693.5, 2043, 272, 46)
+    expect(hasInvertedConcreteAnchors(decision, target, 'right', 'left')).toBe(true)
+    expect(hasInvertedConcreteAnchors(decision, target, 'bottom', 'top')).toBe(false)
+    expect(hasInvertedConcreteAnchors(decision, target, 'auto', 'auto')).toBe(false)
+    expect(hasInvertedConcreteAnchors(decision, target, 'center', 'center')).toBe(false)
+
+    const topDiamond = diamond('d2', 554.5, 1465, 265, 127)
+    const lowerBox = rect('r2', 406.5, 1648, 265, 46)
+    expect(hasInvertedConcreteAnchors(topDiamond, lowerBox, 'top', 'bottom')).toBe(true)
+    expect(hasInvertedConcreteAnchors(topDiamond, lowerBox, 'bottom', 'top')).toBe(false)
+  })
+
+  it('computeConnectorPathPoints 对反向对向锚点走垂直走廊绕行且不穿越端点内部', () => {
+    const upper = rect('u', 551, 2266, 272, 65)
+    const lower = rect('l', 683.5, 2387, 251, 46)
+    const pts = computeConnectorPathPoints(upper, lower, 'right', 'left')
+    expect(pts[0]).toEqual({ x: 823, y: 2298.5 })
+    expect(pts.at(-1)).toEqual({ x: 683.5, y: 2410 })
+    // 出口向右、入口向左，中段经过上下两节点之间的水平走廊 y=2359
+    expect(pts[1]!.x).toBeGreaterThan(pts[0]!.x)
+    expect(pts.at(-2)!.x).toBeLessThan(pts.at(-1)!.x)
+    for (let i = 1; i < pts.length; i += 1) {
+      expect(pts[i - 1]!.x === pts[i]!.x || pts[i - 1]!.y === pts[i]!.y).toBe(true)
+    }
+    const corridorPoint = pts.find((p) => p.y > 2331 && p.y < 2387)
+    expect(corridorPoint).toBeDefined()
+  })
+
+  it('computeConnectorPathPoints 对混合纵横锚点优先单折 L 形路径且不穿盒', () => {
+    const decision = diamond('d1', 566, 1871, 242, 116)
+    const target = rect('r1', 693.5, 2043, 272, 46)
+    const pts = computeConnectorPathPoints(decision, target, 'right', 'top')
+    expect(pts[0]).toEqual({ x: 808, y: 1929 })
+    expect(pts.at(-1)).toEqual({ x: 829.5, y: 2043 })
+    let bends = 0
+    for (let i = 1; i < pts.length; i += 1) {
+      expect(pts[i - 1]!.x === pts[i]!.x || pts[i - 1]!.y === pts[i]!.y).toBe(true)
+      if (i >= 2) {
+        const prevHorizontal = pts[i - 1]!.y === pts[i - 2]!.y
+        const currHorizontal = pts[i]!.y === pts[i - 1]!.y
+        if (prevHorizontal !== currHorizontal) bends += 1
+      }
+    }
+    expect(bends).toBe(1)
   })
 })

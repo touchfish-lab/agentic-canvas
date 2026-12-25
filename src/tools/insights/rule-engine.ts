@@ -2,6 +2,7 @@ import { directedConnectors } from '../../canvas/layout/connectorDirection'
 import {
   routeEdge,
   crosses,
+  isExtremeConnectorDetour,
   layoutCards,
   containers,
   encloses,
@@ -33,6 +34,7 @@ import {
   boundingBoxCenter,
   boundingBoxesOverlap,
   computeBoundingBox,
+  hasInvertedConcreteAnchors,
 } from '../../shared/geometry'
 import { describeElements, formatElementNameList } from '../../canvas/elementDisplayName'
 
@@ -678,6 +680,16 @@ function detectOverlappingElements(
   const overlapNodeIds = [...overlapIds]
   const repairIds = new Set(overlapNodeIds)
   const crossings: CardCrossing[] = []
+  const invertedEdges: Array<{
+    readonly edgeId: string
+    readonly fromId: string
+    readonly toId: string
+  }> = []
+  const detourEdges: Array<{
+    readonly edgeId: string
+    readonly fromId: string
+    readonly toId: string
+  }> = []
   for (const edge of edges) {
     const from = document.elements[edge.fromId],
       to = document.elements[edge.toId]
@@ -690,6 +702,15 @@ function detectOverlappingElements(
       repairIds.add(from.id).add(to.id).add(card.id)
       crossings.push({ edgeId: edge.id, fromId: from.id, toId: to.id, cardId: card.id })
     }
+    if (hasInvertedConcreteAnchors(from, to, edge.fromAnchor, edge.toAnchor)) {
+      overlapIds.add(edge.id)
+      repairIds.add(from.id).add(to.id)
+      invertedEdges.push({ edgeId: edge.id, fromId: from.id, toId: to.id })
+    } else if (isExtremeConnectorDetour(path, from, to)) {
+      overlapIds.add(edge.id)
+      repairIds.add(from.id).add(to.id)
+      detourEdges.push({ edgeId: edge.id, fromId: from.id, toId: to.id })
+    }
   }
   if (overlapIds.size === 0) return undefined
 
@@ -701,12 +722,15 @@ function detectOverlappingElements(
   const pairs = reportedPairs.map(
     ([leftId, rightId]) => `${nameById.get(leftId)} 与 ${nameById.get(rightId)}`,
   )
+  const routingOnly = pairs.length === 0 && crossings.length === 0
 
   return {
     id: 'rule-overlapping-elements',
     kind: 'overlapping-elements',
     severity: 'warning',
-    title: `${overlapIds.size} 个自由元素存在明显重叠遮挡`,
+    title: routingOnly
+      ? `${overlapIds.size} 条连线存在锚点反向或绕行异常`
+      : `${overlapIds.size} 个自由元素存在明显重叠遮挡`,
     detail: [
       pairs.length
         ? `${pairs.join('、')} 交集面积占比超过 ${Math.round(ratioThreshold * 100)}%，影响元素可读性。`
@@ -714,6 +738,13 @@ function detectOverlappingElements(
       ...crossings.map(
         ({ fromId, toId, cardId }) =>
           `${nameById.get(fromId)} → ${nameById.get(toId)} 的连线穿过${nameById.get(cardId)}`,
+      ),
+      ...invertedEdges.map(
+        ({ fromId, toId }) =>
+          `${nameById.get(fromId)} → ${nameById.get(toId)} 的连线锚点方向与节点位置相反`,
+      ),
+      ...detourEdges.map(
+        ({ fromId, toId }) => `${nameById.get(fromId)} → ${nameById.get(toId)} 的连线绕行过长`,
       ),
     ]
       .filter(Boolean)
@@ -725,7 +756,9 @@ function detectOverlappingElements(
     recommendedTool: 'arrange_elements',
     suggestion: crossings.length
       ? '建议调用 arrange_elements 仅整理被遮挡的卡片和连线端点，保留原有业务关系。'
-      : '建议调用 arrange_elements 为重叠元素重新计算互不重叠的安全坐标。',
+      : routingOnly
+        ? '建议调用 arrange_elements 重新整理连线端点布局，或用 update_elements 将连线锚点调整为 auto。'
+        : '建议调用 arrange_elements 为重叠元素重新计算互不重叠的安全坐标。',
   }
 }
 

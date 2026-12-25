@@ -163,4 +163,25 @@ describe('analyzeCanvasHealth', () => {
     expect(health.score).toBe(inspected.score)
     expect(health.issues[0]?.elementIds).toEqual(expect.arrayContaining(['s2', 's3', 'c2', 'c3']))
   })
+
+  it('检出显式锚点反向的连线并拉低健康评分', () => {
+    const decision: ShapeElement = {
+      ...makeShape('d1', '满足发布标准吗', 566, 1871, 242, 116),
+      shapeKind: 'diamond',
+    }
+    const failBox = makeShape('r1', '未达标补齐差距', 693.5, 2043, 272, 46)
+    const invertedEdge: ConnectorElement = {
+      ...makeConnector('c-inv', 'd1', 'r1'),
+      fromAnchor: 'right',
+      toAnchor: 'left',
+      text: '未达标',
+    }
+    const doc: CanvasDocument = {
+      ...createEmptyCanvasDocument(),
+      elements: { d1: decision, r1: failBox, 'c-inv': invertedEdge },
+    }
+    const report = analyzeCanvasHealth(doc)
+    expect(report.score).toBeLessThan(100)
+    expect(report.issues.some((issue) => issue.elementIds.includes('c-inv'))).toBe(true)
+  })
 })
