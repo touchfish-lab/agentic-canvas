@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { CanvasDocument, CanvasElement } from '../../../shared/element'
 import type { AttributedTransaction } from '../../../shared/transaction'
 import type { ToolCall, ToolExecutionSuccess } from '../../../shared/tool-protocol'
+import { AnthropicAdapter } from '../../runtime/providers/anthropic'
+import { OpenAICompatibleAdapter } from '../../runtime/providers/openai'
 import { buildSessionHistory } from '../history'
 import { collectInstructionCreatedIds, retryOutputs } from '../interruption'
 import { SessionRecorder } from '../recorder'
@@ -489,5 +491,267 @@ describe('Session / History / Compaction / Interruption 完整性', () => {
         input: { elementIds: ['real-old-1'] },
       }),
     ).toBeUndefined()
+  })
+
+  it('单步并行多个工具调用经 SessionRecorder 交错记录后，每条 assistant 均保留 reasoningContent 与 thinkingBlocks', async () => {
+    const session = new AgentSession('parallel-thinking', storage)
+    const recorder = new SessionRecorder(session)
+    const call1: ToolCall = { callId: 'par-c1', toolName: 'search_elements', input: { query: 'A' } }
+    const call2: ToolCall = { callId: 'par-c2', toolName: 'search_elements', input: { query: 'B' } }
+
+    recorder.onEvent({ kind: 'turn-started', turnId: 't1', input: '并行检索两处元素' })
+    recorder.onEvent({ kind: 'thinking-delta', turnId: 't1', text: '同时查询 A 和 B 的坐标' })
+    recorder.onEvent({ kind: 'thinking-done', turnId: 't1' })
+    recorder.onEvent({
+      kind: 'thinking-meta',
+      turnId: 't1',
+      toolCallIds: ['par-c1', 'par-c2'],
+      reasoningContent: '同时查询 A 和 B 的坐标',
+      signature: 'sig-parallel',
+      thinkingBlocks: [
+        { type: 'thinking', thinking: '同时查询 A 和 B 的坐标', signature: 'sig-parallel' },
+      ],
+    })
+    // 交错记录 tool-call(1) -> tool-result(1) -> tool-call(2) -> tool-result(2)
+    recorder.onEvent({ kind: 'tool-started', turnId: 't1', episode: 'ep1', call: call1 })
+    recorder.onEvent({
+      kind: 'tool-finished',
+      turnId: 't1',
+      call: call1,
+      result: { ok: true, toolName: 'search_elements', callId: 'par-c1', affectedIds: [] },
+    })
+    recorder.onEvent({ kind: 'tool-started', turnId: 't1', episode: 'ep1', call: call2 })
+    recorder.onEvent({
+      kind: 'tool-finished',
+      turnId: 't1',
+      call: call2,
+      result: { ok: true, toolName: 'search_elements', callId: 'par-c2', affectedIds: [] },
+    })
+    recorder.onEvent({ kind: 'turn-finished', turnId: 't1', stopReason: 'completed' })
+
+    const reloaded = new AgentSession('parallel-thinking', storage)
+    const history = buildSessionHistory(reloaded.surfaceEvents())
+    const assistants = history.filter((m) => m.role === 'assistant')
+    expect(assistants).toHaveLength(2)
+    for (const msg of assistants) {
+      if (msg.role === 'assistant') {
+        expect(msg.reasoningContent).toBe('同时查询 A 和 B 的坐标')
+        expect(msg.thinkingBlocks).toEqual([
+          { type: 'thinking', thinking: '同时查询 A 和 B 的坐标', signature: 'sig-parallel' },
+        ])
+      }
+    }
+
+    // 传入全新适配器（模拟重挂载重试）均正确回填 reasoning_content 与 thinking 块
+    const openaiBodies: Array<{ messages: Array<Record<string, unknown>> }> = []
+    const openai = new OpenAICompatibleAdapter({
+      fetchImpl: async (_url, init) => {
+        openaiBodies.push(
+          JSON.parse(String(init.body)) as { messages: Array<Record<string, unknown>> },
+        )
+        return new Response(
+          'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        )
+      },
+    })
+    for await (const _e of openai.stream({
+      model: 'deepseek-reasoner',
+      thinkingEffort: 'high',
+      tools: [],
+      messages: [...history],
+    })) {
+      void _e
+    }
+    const dsAssistants = openaiBodies[0]!.messages.filter((m) => m.role === 'assistant')
+    expect(dsAssistants).toHaveLength(2)
+    expect(dsAssistants.every((m) => m.reasoning_content === '同时查询 A 和 B 的坐标')).toBe(true)
+
+    const anthropicBodies: Array<{ messages: Array<{ role: string; content: unknown[] }> }> = []
+    const anthropic = new AnthropicAdapter({
+      fetchImpl: async (_url, init) => {
+        anthropicBodies.push(
+          JSON.parse(String(init.body)) as {
+            messages: Array<{ role: string; content: unknown[] }>
+          },
+        )
+        return new Response(
+          'data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}\n\ndata: {"type":"message_stop"}\n\n',
+          { status: 200, headers: { 'content-type': 'text/event-stream' } },
+        )
+      },
+    })
+    for await (const _e of anthropic.stream({
+      model: 'claude-3-7-sonnet-20250219',
+      thinkingEffort: 'low',
+      tools: [],
+      messages: [...history],
+    })) {
+      void _e
+    }
+    const clAssistants = anthropicBodies[0]!.messages.filter((m) => m.role === 'assistant')
+    expect(clAssistants).toHaveLength(2)
+    for (const msg of clAssistants) {
+      expect(msg.content[0]).toEqual({
+        type: 'thinking',
+        thinking: '同时查询 A 和 B 的坐标',
+        signature: 'sig-parallel',
+      })
+    }
+  })
+
+  it('二次 compaction 压缩早期 checkpoint 时不遮蔽未压缩轮次的 thinking，且无可遮蔽事件时跳过持久化防止旧事件复活', () => {
+    const session = new AgentSession('second-compaction', storage)
+    const recorder = new SessionRecorder(session)
+
+    // Turn 1
+    session.append({ kind: 'user', turnId: 't1', text: '旧任务一' })
+    session.append({ kind: 'assistant', turnId: 't1', text: '旧结果一' })
+    // Turn 2（带签名 thinking 与工具调用，后续不应被压缩）
+    const call2: ToolCall = { callId: 'c-t2', toolName: 'inspect_canvas', input: {} }
+    session.append({ kind: 'user', turnId: 't2', text: '任务二' })
+    session.append({
+      kind: 'thinking',
+      turnId: 't2',
+      text: '任务二思考',
+      toolCallIds: ['c-t2'],
+      signature: 'sig-t2',
+      thinkingBlocks: [{ type: 'thinking', thinking: '任务二思考', signature: 'sig-t2' }],
+    })
+    session.append({ kind: 'tool-call', turnId: 't2', episode: 'ep2', call: call2 })
+    session.append({
+      kind: 'tool-result',
+      turnId: 't2',
+      call: call2,
+      result: { ok: true, toolName: 'inspect_canvas', callId: 'c-t2', affectedIds: [] },
+    })
+    // Turn 3
+    session.append({ kind: 'user', turnId: 't3', text: '当前任务三' })
+
+    // 第一次 compaction 仅压缩 Turn 1（2 条消息），追加在 allEvents 尾部（t2 之后）
+    recorder.onEvent({
+      kind: 'compaction',
+      turnId: 't3',
+      summary: '摘要一',
+      compactedMessages: 2,
+      tokensBefore: 4000,
+      tokensAfter: 1000,
+    })
+
+    // 第二次 compaction 仅压缩第一次 compaction（1 条消息）
+    recorder.onEvent({
+      kind: 'compaction',
+      turnId: 't3',
+      summary: '摘要二',
+      compactedMessages: 1,
+      tokensBefore: 3500,
+      tokensAfter: 900,
+    })
+
+    // Turn 2 的 thinking 与签名块必须完好保留
+    const historyAfterSecond = buildSessionHistory(session.surfaceEvents())
+    const t2Assistant = historyAfterSecond.find(
+      (m) => m.role === 'assistant' && m.toolCalls?.some((c) => c.callId === 'c-t2'),
+    )
+    expect(t2Assistant?.role).toBe('assistant')
+    if (t2Assistant?.role === 'assistant') {
+      expect(t2Assistant.thinkingBlocks).toEqual([
+        { type: 'thinking', thinking: '任务二思考', signature: 'sig-t2' },
+      ])
+    }
+
+    // 若随后收到无可遮蔽事件（compactedMessages: 0）的 compaction，应跳过，绝不复活 Turn 1
+    const countBefore = session.events().filter((e) => e.kind === 'compaction').length
+    recorder.onEvent({
+      kind: 'compaction',
+      turnId: 't3',
+      summary: '不应覆盖旧 checkpoint',
+      compactedMessages: 0,
+      tokensBefore: 1000,
+      tokensAfter: 1000,
+    })
+    expect(session.events().filter((e) => e.kind === 'compaction')).toHaveLength(countBefore)
+    const historyFinal = buildSessionHistory(session.events())
+    expect(historyFinal.some((m) => m.content === '旧任务一')).toBe(false)
+  })
+
+  it('create_elements 中 connector 先于目标节点声明时，exact 回放仍按原始输入顺序绑定 tempId 到真实 ID', () => {
+    const elA = shape('el-a', '起点', 0, 0)
+    const elB = shape('el-b', '终点', 300, 0)
+    const elConn: CanvasElement = {
+      id: 'el-c',
+      type: 'connector',
+      fromId: 'el-a',
+      toId: 'el-b',
+      text: '连线',
+      position: { x: 0, y: 0 },
+      size: { width: 1, height: 1 },
+      style: {},
+    }
+    // 输入顺序：[nodeA, connectorC, nodeB]
+    const createCall: ToolCall = {
+      callId: 'call-conn-order',
+      toolName: 'create_elements',
+      input: {
+        elements: [
+          { tempId: 'tmp-a', kind: 'shape', text: '起点' },
+          { tempId: 'tmp-c', kind: 'connector', fromTempId: 'tmp-a', toTempId: 'tmp-b' },
+          { tempId: 'tmp-b', kind: 'shape', text: '终点' },
+        ],
+      },
+    }
+    // 真实 create_elements 会把 operations 排序为 [el-a, el-b, el-c]，而 affectedIds 保持输入顺序 [el-a, el-c, el-b]
+    const events: AgentSessionEvent[] = [
+      { id: 'u1', turnId: 't1', at: 1, kind: 'user', text: '画两个节点并连线' },
+      { id: 'tc1', turnId: 't1', at: 2, kind: 'tool-call', episode: 'ep-conn', call: createCall },
+      {
+        id: 'tr1',
+        turnId: 't1',
+        at: 3,
+        kind: 'tool-result',
+        call: createCall,
+        result: {
+          ok: true,
+          toolName: 'create_elements',
+          callId: 'call-conn-order',
+          affectedIds: ['el-a', 'el-c', 'el-b'],
+          transaction: makeTx('tx-conn', 'ep-conn', [
+            { kind: 'create', element: elA },
+            { kind: 'create', element: elB },
+            { kind: 'create', element: elConn },
+          ]),
+        },
+      },
+    ]
+
+    const bindings: Array<[string, string]> = []
+    const replay = retryOutputs(events, {
+      document: makeDoc([elA, elB, elConn]),
+      onReplayedTempId: (tempId, realId) => bindings.push([tempId, realId]),
+    })
+    const retryCall: ToolCall = {
+      callId: 'call-conn-retry',
+      toolName: 'create_elements',
+      input: {
+        elements: [
+          { tempId: 'tmp-new-a', kind: 'shape', text: '起点' },
+          {
+            tempId: 'tmp-new-c',
+            kind: 'connector',
+            fromTempId: 'tmp-new-a',
+            toTempId: 'tmp-new-b',
+          },
+          { tempId: 'tmp-new-b', kind: 'shape', text: '终点' },
+        ],
+      },
+    }
+    const reused = replay(retryCall)
+    expect(reused).toBeDefined()
+    expect(reused?.replayedIds).toEqual(['el-a', 'el-c', 'el-b'])
+    expect(bindings).toEqual([
+      ['tmp-new-a', 'el-a'],
+      ['tmp-new-c', 'el-c'],
+      ['tmp-new-b', 'el-b'],
+    ])
   })
 })

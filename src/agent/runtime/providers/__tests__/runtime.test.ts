@@ -614,4 +614,184 @@ describe('ProviderRuntime', () => {
     expect(compactions.some((e) => e.kind === 'compaction' && e.durable === false)).toBe(true)
     expect(events.at(-1)?.kind).toBe('turn-done')
   })
+
+  it('isRetry: true 面对历史中已完成的无关旧轮时绝不丢弃新指令', async () => {
+    const requests: ProviderStreamRequest[] = []
+    const adapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      async *stream(request) {
+        requests.push({ ...request, messages: [...request.messages] })
+        yield { kind: 'text-delta' as const, text: '已切换主题' }
+        yield { kind: 'done' as const }
+      },
+    }
+    const runtime = new ProviderRuntime(adapter, 'test-model', fakeRegistry())
+
+    for await (const _e of runtime.converse({
+      message: 'switch to dark theme',
+      isRetry: true,
+      history: [
+        { role: 'user', content: 'draw login flow' },
+        { role: 'assistant', content: 'done' },
+      ],
+    })) {
+      void _e
+    }
+    expect(requests[0]?.messages).toEqual([
+      { role: 'user', content: 'draw login flow' },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'switch to dark theme' },
+    ])
+
+    // 纯图片指令重试时正确复用带图片的原消息，不重复追加
+    const image = { mediaType: 'image/png' as const, data: 'AAAA' }
+    for await (const _e of runtime.converse({
+      message: '',
+      images: [image],
+      isRetry: true,
+      history: [
+        { role: 'user', content: '', images: [image] },
+        { role: 'assistant', content: '', toolCalls: [toolCall] },
+        { role: 'tool', toolCallId: 'call-1', content: 'ok' },
+      ],
+    })) {
+      void _e
+    }
+    expect(requests[1]?.messages.at(-1)).toEqual({ role: 'user', content: RETRY_CONTINUE_CUE })
+  })
+
+  it('旧轮中止被新轮接管后，延迟失败的旧轮正确归类为 aborted 且不篡改新轮状态（converse 与 streamStep）', async () => {
+    // 1. converse 路径接管竞态
+    let rejectTurn1!: (error: unknown) => void
+    let callIndex = 0
+    const converseAdapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      stream() {
+        callIndex += 1
+        const current = callIndex
+        if (current === 1) {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                next: () =>
+                  new Promise((_, reject) => {
+                    rejectTurn1 = reject
+                  }),
+              }
+            },
+          }
+        }
+        let done = false
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                if (done) return { value: undefined, done: true as const }
+                done = true
+                return {
+                  value: { kind: 'text-delta' as const, text: '第二轮成功' },
+                  done: false as const,
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+    const converseRuntime = new ProviderRuntime(converseAdapter, 'test-model', fakeRegistry())
+    const c1 = new AbortController()
+    converseRuntime.setAbortSignal(c1.signal)
+    const iter1 = converseRuntime.converse({ message: '第一轮' })[Symbol.asyncIterator]()
+    await iter1.next() // episode-started
+    await iter1.next() // request
+    const turn1Pending = iter1.next() // 挂起在 adapter.stream()
+
+    c1.abort()
+    const c2 = new AbortController()
+    converseRuntime.setAbortSignal(c2.signal)
+    const turn2Events: AgentEvent[] = []
+    for await (const evt of converseRuntime.converse({ message: '第二轮' })) {
+      turn2Events.push(evt)
+    }
+    expect(turn2Events.some((e) => e.kind === 'text-delta' && e.text === '第二轮成功')).toBe(true)
+
+    // 旧轮延迟抛出 AbortError：必须按捕获的 turnSignal 归类为 aborted，绝不误判为 provider_error
+    rejectTurn1(new DOMException('aborted', 'AbortError'))
+    const turn1Next = await turn1Pending
+    expect(turn1Next.value).toMatchObject({
+      kind: 'error',
+      error: { code: 'aborted', retryable: false },
+    })
+    await iter1.next() // turn-done
+
+    // 2. streamStep 路径接管竞态
+    let rejectStep1!: (error: unknown) => void
+    let stepCalls = 0
+    const stepAdapter: ProviderAdapter = {
+      id: 'openai-compatible',
+      stream(request) {
+        stepCalls += 1
+        const current = stepCalls
+        if (current === 1) {
+          return {
+            [Symbol.asyncIterator]() {
+              return {
+                next: () =>
+                  new Promise((_, reject) => {
+                    rejectStep1 = reject
+                  }),
+              }
+            },
+          }
+        }
+        let emitted = false
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                if (!emitted) {
+                  emitted = true
+                  return {
+                    value: {
+                      kind: 'text-delta' as const,
+                      text: `完成:${request.messages.at(-1)?.content ?? ''}`,
+                    },
+                    done: false as const,
+                  }
+                }
+                return { value: undefined, done: true as const }
+              },
+            }
+          },
+        }
+      },
+    }
+    const stepRuntime = new ProviderRuntime(stepAdapter, 'test-model', fakeRegistry())
+    const sc1 = new AbortController()
+    stepRuntime.setAbortSignal(sc1.signal)
+    stepRuntime.beginTurn({ message: '旧步' })
+    await stepRuntime.prepareStep(planStep)
+    const stepIter1 = stepRuntime.streamStep()[Symbol.asyncIterator]()
+    const step1Pending = stepIter1.next()
+
+    // 中止旧轮并立刻由新轮接管
+    sc1.abort()
+    const sc2 = new AbortController()
+    stepRuntime.setAbortSignal(sc2.signal)
+    const ep2 = stepRuntime.beginTurn({ message: '新步' })
+    await stepRuntime.prepareStep(planStep)
+
+    // 旧轮延迟抛出 503 瞬态错误：不得触发旧轮重试或覆盖新轮 preparedStep
+    rejectStep1(new ProviderRequestError('HTTP 503', 503, 'upstream unavailable'))
+    const step1Result = await step1Pending
+    expect(step1Result.value).toMatchObject({
+      kind: 'error',
+      error: { code: 'aborted', retryable: false },
+    })
+
+    const step2Events = []
+    for await (const evt of stepRuntime.streamStep()) step2Events.push(evt)
+    expect(step2Events.some((e) => e.kind === 'text-delta' && e.text === '完成:新步')).toBe(true)
+    stepRuntime.endTurn(ep2)
+  })
 })

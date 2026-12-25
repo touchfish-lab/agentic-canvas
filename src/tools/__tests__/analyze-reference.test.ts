@@ -1,6 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { VisionChainResult } from '../../canvas/visual/providers'
-import { analyzeReferenceHandler, analyzeReferenceTool } from '../builtin/analyze-reference'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { VisionChainResult, VisionProvider } from '../../canvas/visual/providers'
+import {
+  analyzeReferenceHandler,
+  analyzeReferenceTool,
+  wrapProvidersWithSignal,
+} from '../builtin/analyze-reference'
 import type { ToolExecutionContext } from '../registry'
 import { createTempIdScope } from '../temp-id'
 
@@ -34,6 +38,10 @@ const ctx: ToolExecutionContext = {
 beforeEach(() => {
   mockCreateVisionProviders.mockReset().mockReturnValue([])
   mockRunVisionChain.mockReset()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
 })
 
 describe('analyze_reference 工具', () => {
@@ -198,5 +206,61 @@ describe('analyze_reference 工具', () => {
     const res = await pending
     expect(res.ok).toBe(false)
     if (!res.ok) expect(res.code).toBe('execution_failed')
+  })
+
+  it('remote-vlm 因 signal 中止后不再降级调用 HeuristicVisionProvider', async () => {
+    const controller = new AbortController()
+    const heuristicAnalyze = vi.fn(async () => ({
+      provider: 'local-heuristic',
+      artDirection: { typography: 'display' as const },
+      rationale: ['fallback'],
+    }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(new DOMException('aborted', 'AbortError')),
+              { once: true },
+            )
+          }),
+      ),
+    )
+
+    const rawProviders: VisionProvider[] = [
+      {
+        id: 'remote-vlm',
+        kind: 'remote',
+        analyze: async () => {
+          throw new Error('should be wrapped')
+        },
+      },
+      {
+        id: 'local-heuristic',
+        kind: 'local',
+        analyze: heuristicAnalyze,
+      },
+    ]
+    const wrapped = wrapProvidersWithSignal(rawProviders, controller.signal)
+
+    // 模拟真实 runVisionChain 的顺序降级行为：首个 provider 抛错后会尝试下一个 provider
+    const runChain = async () => {
+      const errors: string[] = []
+      for (const provider of wrapped) {
+        try {
+          return await provider.analyze('https://example.com/abort-chain.png')
+        } catch (error) {
+          errors.push(error instanceof Error ? error.message : String(error))
+        }
+      }
+      throw new Error(errors.join('; '))
+    }
+
+    const running = runChain()
+    controller.abort()
+    await expect(running).rejects.toThrow()
+    expect(heuristicAnalyze).not.toHaveBeenCalled()
   })
 })

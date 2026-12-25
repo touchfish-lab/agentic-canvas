@@ -167,13 +167,23 @@ function transactionStillValidOnDocument(
 
 function resolveCreatedIds(result: ToolExecutionSuccess): string[] {
   const ops = result.transaction?.operations ?? []
-  const created = ops
+  const createdFromOps = ops
     .filter(
       (op): op is Extract<CanvasOperation, { readonly kind: 'create' }> => op.kind === 'create',
     )
     .map((op) => op.element.id)
     .filter((id): id is string => typeof id === 'string' && id !== '')
-  return created.length > 0 ? created : [...result.affectedIds]
+  if (createdFromOps.length === 0) return [...result.affectedIds]
+  // create_elements 对 operations 按「非连线在前、连线在后」排序，affectedIds 保留原始入参顺序；
+  // 优先按 affectedIds 顺序筛选已创建的 ID，保证 tempId 绑定与输入 elements 下标一一对应。
+  const createdSet = new Set(createdFromOps)
+  const ordered = result.affectedIds.filter((id) => createdSet.has(id))
+  if (ordered.length === createdSet.size) return ordered
+  const seen = new Set(ordered)
+  for (const id of createdFromOps) {
+    if (!seen.has(id)) ordered.push(id)
+  }
+  return ordered
 }
 
 function resolveBatchItemTarget(
@@ -187,12 +197,11 @@ function resolveBatchItemTarget(
     const createOps = ops.filter(
       (op): op is Extract<CanvasOperation, { readonly kind: 'create' }> => op.kind === 'create',
     )
-    const op = createOps[pos]
-    const id =
-      op && typeof op.element.id === 'string' && op.element.id !== ''
-        ? op.element.id
-        : result.affectedIds[pos]
-    return id ? { id, ...(op ? { op } : {}) } : undefined
+    const orderedIds = resolveCreatedIds(result)
+    const id = orderedIds[pos] ?? result.affectedIds[pos]
+    if (!id) return undefined
+    const op = createOps.find((candidate) => candidate.element.id === id)
+    return { id, ...(op ? { op } : {}) }
   }
   if (toolName === 'update_elements') {
     const updates = Array.isArray(committed.input.updates) ? committed.input.updates : []
