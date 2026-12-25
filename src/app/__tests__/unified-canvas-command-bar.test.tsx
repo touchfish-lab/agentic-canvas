@@ -303,7 +303,7 @@ describe('统一画布指令栏（#192）', () => {
     ['选区仅供参考，只扩展提及的节点', 'manual'],
     ['仅修改选中元素', 'selected'],
     ['手动提及的节点仅供参考，只改选区', 'selected'],
-    ['仅供参考，请对齐所有元素', 'both'],
+    ['仅供参考，请对齐所有元素', 'unrestricted'],
     ['只改选区和手动提及的节点', 'both'],
     ['只改框选的元素', 'overlap'],
     ['只改选区', 'pure'],
@@ -327,18 +327,102 @@ describe('统一画布指令栏（#192）', () => {
     }
     fireEvent.change(input, { target: { value: prompt } })
     fireEvent.click(bar.getByRole('button', { name: '发送' }))
-    let expected = [selected]
-    if (target === 'both') expected = [selected, ...manual]
-    if (target === 'manual' || target === 'pair') expected = manual
+    let expectedMentions: readonly string[] = []
+    if (target === 'both') expectedMentions = [selected, ...manual]
+    if (target === 'manual' || target === 'pair' || target === 'unrestricted')
+      expectedMentions = manual
+    if (target === 'overlap') expectedMentions = [selected]
     await waitFor(() => {
       const events = Object.keys(localStorage)
         .filter((key) => key.startsWith(AGENT_SESSION_STORAGE_PREFIX))
         .flatMap((key) =>
           loadSessionEvents(key.slice(AGENT_SESSION_STORAGE_PREFIX.length), localStorage),
         )
-      expect(events.find((event) => event.kind === 'user')?.mentionedIds).toEqual(expected)
+      expect(events.find((event) => event.kind === 'user')?.mentionedIds).toEqual(expectedMentions)
       expect(events.find((event) => event.kind === 'context')?.selectedIds).toEqual([selected])
     })
+  })
+
+  it('仅选中画布元素而不显式 @ 提及时，不会把选区注入 mentionedIds 触发受限 MentionScope', async () => {
+    vi.stubEnv('VITE_AGENT_PROVIDER', 'openai-compatible')
+    vi.stubEnv('VITE_AGENT_MODEL', 'test-model')
+    window.localStorage.setItem('ac::agent::mode::v1', 'real')
+    window.localStorage.setItem(
+      WORKBENCH_PREFS_KEY,
+      JSON.stringify({
+        theme: 'light',
+        thinkingEffort: 'off',
+        customModel: '',
+        userName: 'Tester',
+      }),
+    )
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('template-flow'))
+    const bar = within(await screen.findByTestId('command-bar-docked'))
+    const shapes = container.querySelectorAll('[data-element-id][data-type="shape"]')
+    const selectedId = shapes[0]!.getAttribute('data-element-id')!
+    const otherId = shapes[1]!.getAttribute('data-element-id')!
+
+    let step = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      step += 1
+      if (step === 1) {
+        const body =
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: 'call-global-edit',
+                      type: 'function',
+                      function: {
+                        name: 'update_elements',
+                        arguments: JSON.stringify({
+                          updates: [{ elementId: otherId, text: '跨选区全局修改成功' }],
+                        }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: 'tool_calls',
+              },
+            ],
+          })}\n\n` + 'data: [DONE]\n\n'
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' },
+        })
+      }
+      const body =
+        `data: ${JSON.stringify({
+          choices: [{ delta: { content: '已完成更新' }, finish_reason: 'stop' }],
+        })}\n\n` + 'data: [DONE]\n\n'
+      return new Response(body, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      })
+    })
+
+    fireEvent.click(shapes[0]!)
+    const input = bar.getByLabelText('指令输入')
+    fireEvent.change(input, { target: { value: '只保留关键标题并修改其他节点文字' } })
+    fireEvent.click(bar.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => {
+      const targetNode = container.querySelector(`[data-element-id="${otherId}"]`)
+      expect(targetNode?.textContent).toContain('跨选区全局修改成功')
+    })
+
+    const events = Object.keys(localStorage)
+      .filter((key) => key.startsWith(AGENT_SESSION_STORAGE_PREFIX))
+      .flatMap((key) =>
+        loadSessionEvents(key.slice(AGENT_SESSION_STORAGE_PREFIX.length), localStorage),
+      )
+    expect(events.find((event) => event.kind === 'user')?.mentionedIds).toEqual([])
+    expect(events.find((event) => event.kind === 'context')?.selectedIds).toEqual([selectedId])
   })
 
   it('重试轮自动恢复上轮提交的引用元素，且选中连线也生成选区 Chip 并注入上下文', async () => {

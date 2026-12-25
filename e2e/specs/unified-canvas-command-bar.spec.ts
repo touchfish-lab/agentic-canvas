@@ -160,7 +160,11 @@ test.describe('统一画布指令栏（#192）', () => {
     await input.press('Enter')
     await ensureRightDrawerOpen(page)
     const drawer = page.getByTestId('right-workbench')
-    await expect(drawer).toContainText('针对提及的 4 个画布元素')
+    // 选区 3 个元素 + 手动 @ 1 个元素均随提示词上下文送出，同时仅显式 @ 提及的 1 个元素写入 mentionedIds，避免选区误锁 MentionScope
+    await expect(drawer).toContainText(
+      '针对元素 矩形「已支付」、矩形「已发货」、矩形「已完成」、矩形「待支付」',
+    )
+    await expect(drawer).toContainText('针对提及的 1 个画布元素')
   })
 
   test('@F4.9 窄视口 660×700 拖宽抽屉到上限时，指令栏与快捷键提示不压成竖排、不溢出左侧导航且均可点', async ({

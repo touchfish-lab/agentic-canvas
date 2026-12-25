@@ -3,7 +3,7 @@ import { shouldRequireDestructiveDeleteConfirm } from '../harness/middleware'
 import type { HarnessEvent, HarnessPlugin } from '../harness/types'
 import type { AgentPanelDeps } from './types'
 
-/** 只记录本轮真实提交的创建操作。重试同样开启新一轮。 */
+/** 记录当前指令真实提交的创建草稿；支持在重试轮显式恢复前次尝试的现存草稿。 */
 export class TurnDrafts implements HarnessPlugin {
   readonly name = 'turn-drafts'
   private scope?: {
@@ -11,17 +11,32 @@ export class TurnDrafts implements HarnessPlugin {
     executeTool: AgentPanelDeps['executeTool']
     ids: Set<string>
   }
+  private seededIds: Set<string> = new Set()
 
   onEvent(event: HarnessEvent) {
-    if (event.kind === 'turn-started') delete this.scope
+    if (event.kind === 'turn-started') {
+      delete this.scope
+      this.seededIds = new Set()
+    }
+  }
+
+  /** 在重试轮开始时注入当前指令历次尝试中仍存活的草稿 ID，避免误触发存量批量删除保护。 */
+  seedDrafts(ids: readonly string[]) {
+    this.seededIds = new Set(ids.filter((id) => id.trim() !== ''))
   }
 
   requiresApproval(deps: AgentPanelDeps, call: ToolCall, episode: string, plan: PlannedChanges) {
-    const scope = this.scope
-    if (!deps.dryRunTool || scope?.episode !== episode || scope.executeTool !== deps.executeTool) {
+    if (!deps.dryRunTool) {
       return shouldRequireDestructiveDeleteConfirm(call, plan.deletes.length)
     }
-    const historical = plan.deletes.filter(({ id }) => !scope.ids.has(id))
+    const scope = this.scope
+    const hasActiveScope = scope?.episode === episode && scope.executeTool === deps.executeTool
+    if (!hasActiveScope && this.seededIds.size === 0) {
+      return shouldRequireDestructiveDeleteConfirm(call, plan.deletes.length)
+    }
+    const historical = plan.deletes.filter(
+      ({ id }) => !(hasActiveScope && scope.ids.has(id)) && !this.seededIds.has(id),
+    )
     return shouldRequireDestructiveDeleteConfirm(call, historical.length)
   }
 
@@ -33,7 +48,12 @@ export class TurnDrafts implements HarnessPlugin {
     signal?: AbortSignal,
   ) {
     if (this.scope?.episode !== episode || this.scope.executeTool !== deps.executeTool) {
-      this.scope = { episode, executeTool: deps.executeTool, ids: new Set() }
+      this.scope = {
+        episode,
+        executeTool: deps.executeTool,
+        ids: new Set(this.seededIds),
+      }
+      this.seededIds = new Set()
     }
     // 保留调用时的记录引用，跨轮返回的事务不能写入新一轮。
     const { ids } = this.scope
