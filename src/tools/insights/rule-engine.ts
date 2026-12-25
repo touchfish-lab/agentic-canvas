@@ -1,7 +1,7 @@
 import { directedConnectors } from '../../canvas/layout/connectorDirection'
 import {
   routeEdge,
-  crosses,
+  segmentCrossesShape,
   isExtremeConnectorDetour,
   layoutCards,
   containers,
@@ -697,7 +697,8 @@ function detectOverlappingElements(
     const path = routeEdge(edge, document.elements)
     for (const card of cards) {
       if (card === from || card === to) continue
-      if (!path.some((point, i) => i > 0 && crosses(path[i - 1]!, point, card))) continue
+      if (!path.some((point, i) => i > 0 && segmentCrossesShape(path[i - 1]!, point, card)))
+        continue
       overlapIds.add(edge.id).add(card.id)
       repairIds.add(from.id).add(to.id).add(card.id)
       crossings.push({ edgeId: edge.id, fromId: from.id, toId: to.id, cardId: card.id })

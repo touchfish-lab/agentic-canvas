@@ -437,6 +437,7 @@ function gapRoute(
   }
   // 拐入多折通道时优先在分配侧寻找可容纳标签的路线。仅为挡住原路线的卡片
   // 增加横向或纵向留白，不能封住端点附近原本狭窄的进出口。
+  // 当指定起止法向约束时始终优先保持方向约束，全失败后交由调用方回退到无引线路径，杜绝在引线处形成 180° 折返。
   let remaining = 8192
   if (shift || (blocked.length && clearance)) {
     const dimension = normal === 'x' ? 'width' : 'height'
@@ -448,23 +449,14 @@ function gapRoute(
             size: { ...n.size, [dimension]: n.size[dimension] + 2 * clearance },
           },
     )
-    const preferred = searchWithDirection(padded, shift)
+    const preferred = search(padded, shift, startDir, endDir)
     if (preferred) return preferred
     if (shift && blocked.length) {
-      const tight = searchWithDirection(boxes, shift)
+      const tight = search(boxes, shift, startDir, endDir)
       if (tight) return tight
     }
   }
-  return searchWithDirection(boxes, 0)
-
-  function searchWithDirection(obstacles: readonly Obstacle[], side: number): Point[] | undefined {
-    const directed = search(obstacles, side, startDir, endDir)
-    if (directed) return directed
-    if (startDir !== undefined || endDir !== undefined) {
-      return search(obstacles, side, undefined, undefined)
-    }
-    return undefined
-  }
+  return search(boxes, 0, startDir, endDir)
 
   function search(
     obstacles: readonly Obstacle[],
@@ -697,6 +689,7 @@ function separateChannels(
     const from = map[edge.fromId]!
     const to = map[edge.toId]!
     const points = [...path]
+    let mutated = false
     for (let i = 1; i < points.length - 2; i++) {
       const before = points[i - 1]!,
         a = points[i]!,
@@ -753,11 +746,21 @@ function separateChannels(
             const clamped = Math.max(nextMin, Math.min(nextMax, points[k]![axis]))
             points[k] = { ...points[k]!, [axis]: clamped }
           }
-          detours.add(points)
-          paths.set(edge, points)
+          mutated = true
         }
       }
       for (const lane of lanes) lane.push({ position, start, end })
+    }
+    if (mutated) {
+      // 去除夹紧共线中间点后可能产生的相邻重合顶点，确保渲染器拐角圆角半径正常
+      const cleaned: Point[] = []
+      for (const p of points) {
+        const prev = cleaned.at(-1)
+        if (prev && Math.abs(p.x - prev.x) < 1e-6 && Math.abs(p.y - prev.y) < 1e-6) continue
+        cleaned.push(p)
+      }
+      detours.add(cleaned)
+      paths.set(edge, cleaned)
     }
   }
 }
