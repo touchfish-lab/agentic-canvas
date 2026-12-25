@@ -1659,3 +1659,101 @@ it('loop_detected 熔断触发后记录可重试错误与已提交事务数，�
   expect(errEntry?.kind === 'error' ? errEntry.retryable : false).toBe(true)
   expect(errEntry?.kind === 'error' ? errEntry.appliedTransactions : -1).toBe(1)
 })
+
+it('远端水合在首轮执行期间返回时，后续 session.flush 保留远端历史前缀不被覆盖', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let resolveRemoteFetch!: () => void
+  const remoteFetchGate = new Promise<void>((resolve) => {
+    resolveRemoteFetch = resolve
+  })
+  let releaseTurn!: () => void
+  const turnGate = new Promise<void>((resolve) => {
+    releaseTurn = resolve
+  })
+
+  const syncedBodies: Array<readonly { readonly kind: string; readonly text?: string }[]> = []
+  const remoteEvents = [
+    { kind: 'user', id: 'remote-u1', at: 10, turnId: 'remote-t1', text: '远端既有提问' },
+    { kind: 'assistant', id: 'remote-a1', at: 11, turnId: 'remote-t1', text: '远端既有回答' },
+    { kind: 'turn', id: 'remote-end1', at: 12, turnId: 'remote-t1', status: 'finished' },
+  ]
+
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url.includes(`/api/db/agent-sessions/${CANVAS_ID}`)) {
+      if ((init?.method ?? 'GET') === 'GET') {
+        await remoteFetchGate
+        return new Response(JSON.stringify({ events: remoteEvents }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      if (init?.method === 'PUT') {
+        const parsed = JSON.parse(String(init.body ?? '{}')) as {
+          events?: Array<{ kind: string; text?: string }>
+        }
+        syncedBodies.push(parsed.events ?? [])
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 })
+  })
+
+  const runtime: AgentRuntime = {
+    async *converse() {
+      yield { kind: 'episode-started', episode: 'ep-local-busy' }
+      yield { kind: 'text-delta', text: '本地进行中回复' }
+      await turnGate
+      yield { kind: 'text-done' }
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+
+  const view = renderHook(() =>
+    useAgentHarness({ ...panelDeps, runtime }, CANVAS_ID, { enableRemoteSync: true }),
+  )
+
+  // 远端水合尚未返回前立即发起本地对话（进入 busy）
+  const sendPromise = view.result.current.send('本地新指令')
+  await waitFor(() => {
+    expect(view.result.current.busy).toBe(true)
+  })
+
+  // 在本轮执行期间释放远端水合响应
+  resolveRemoteFetch()
+  await waitFor(() => {
+    expect(syncedBodies.length).toBeGreaterThanOrEqual(1)
+  })
+
+  // 释放本地轮次，触发 text-done 与 turn-finished 多次 session.flush()
+  releaseTurn()
+  await act(() => sendPromise)
+
+  // 每次远端同步（含最后一笔）都必须保留远端历史前缀
+  expect(syncedBodies.length).toBeGreaterThanOrEqual(2)
+  for (const body of syncedBodies) {
+    expect(body.some((e) => e.kind === 'user' && e.text === '远端既有提问')).toBe(true)
+    expect(body.some((e) => e.kind === 'assistant' && e.text === '远端既有回答')).toBe(true)
+  }
+
+  // localStorage 与界面视图均完整保留远端历史 + 本轮新对话
+  const persisted = new AgentSession(CANVAS_ID).events()
+  expect(persisted.some((e) => e.kind === 'user' && e.text === '远端既有提问')).toBe(true)
+  expect(persisted.some((e) => e.kind === 'user' && e.text === '本地新指令')).toBe(true)
+  expect(persisted.some((e) => e.kind === 'assistant' && e.text === '本地进行中回复')).toBe(true)
+
+  await waitFor(() => {
+    expect(
+      view.result.current.entries.some((e) => e.kind === 'user' && e.text === '远端既有提问'),
+    ).toBe(true)
+    expect(
+      view.result.current.entries.some((e) => e.kind === 'user' && e.text === '本地新指令'),
+    ).toBe(true)
+  })
+})

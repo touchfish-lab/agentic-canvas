@@ -298,6 +298,8 @@ function nextViewId(prefix: string): string {
 export interface UseAgentHarnessOptions {
   readonly imageMode?: 'native' | 'local'
   readonly writeMode?: CanvasWriteMode
+  /** 是否启用远端会话水合与持久化同步（单测环境默认关闭，测试远端水合竞态时可显式开启） */
+  readonly enableRemoteSync?: boolean
 }
 
 export interface CompletedTurnInfo {
@@ -363,6 +365,10 @@ export function useAgentHarness(
       : (optionsOrImageMode.imageMode ?? 'native')
   const explicitWriteMode: CanvasWriteMode | undefined =
     typeof optionsOrImageMode === 'string' ? undefined : optionsOrImageMode.writeMode
+  const enableRemoteSync: boolean =
+    typeof optionsOrImageMode === 'string'
+      ? import.meta.env.MODE !== 'test'
+      : (optionsOrImageMode.enableRemoteSync ?? import.meta.env.MODE !== 'test')
 
   // owner 存在 sessionStorage:StrictMode 两次初始化/刷新后仍是同一标签页身份,
   // 因此同步 tryAcquire 不会锁定当前标签页。
@@ -385,9 +391,8 @@ export function useAgentHarness(
   })
   const sessionRef = useRef(session)
   const wasLockOwnedRef = useRef(lockState.owned)
-  const remoteHydrationDoneRef = useRef(
-    import.meta.env.MODE === 'test' || session.events().length > 0,
-  )
+  const remoteHydrationDoneRef = useRef(!enableRemoteSync || session.events().length > 0)
+  const pendingRemotePrefixRef = useRef<readonly AgentSessionEvent[] | null>(null)
   const busyRef = useRef(false)
   const activeRunIdRef = useRef(0)
   const writeModeRef = useRef<CanvasWriteMode | undefined>(explicitWriteMode)
@@ -459,15 +464,24 @@ export function useAgentHarness(
   )
 
   useEffect(() => {
-    if (import.meta.env.MODE === 'test') return
+    if (!enableRemoteSync) return
     session.setPersistenceHooks({
       onFlush: (id, events) => {
         // 首次远端水合尚未返回时暂不推写，防止空白本地会话覆盖服务端既有历史。
         if (!remoteHydrationDoneRef.current) return
+        const remotePrefix = pendingRemotePrefixRef.current
+        if (remotePrefix !== null) {
+          // 远端历史在本轮执行期间到达：每次 flush 均将远端前缀与本轮最新事件合并写回本地与远端，防止被内存旧快照冲刷。
+          const merged = mergeRemoteAndLocalEvents(remotePrefix, events)
+          saveSessionEvents(id, merged, window.localStorage)
+          void syncRemoteAgentEvents(id, merged)
+          return
+        }
         void syncRemoteAgentEvents(id, events)
       },
       onClear: (id) => {
         remoteHydrationDoneRef.current = true
+        pendingRemotePrefixRef.current = null
         void clearRemoteAgentEvents(id)
       },
     })
@@ -475,7 +489,14 @@ export function useAgentHarness(
     let cancelled = false
     if (session.events().length > 0) {
       remoteHydrationDoneRef.current = true
-      void syncRemoteAgentEvents(targetCanvasId, session.events())
+      const existing = session.events()
+      const remotePrefix = pendingRemotePrefixRef.current
+      const toSync =
+        remotePrefix !== null ? mergeRemoteAndLocalEvents(remotePrefix, existing) : existing
+      if (remotePrefix !== null) {
+        saveSessionEvents(targetCanvasId, toSync, window.localStorage)
+      }
+      void syncRemoteAgentEvents(targetCanvasId, toSync)
     } else if (!remoteHydrationDoneRef.current) {
       void fetchRemoteAgentEvents(targetCanvasId).then((remoteEvents) => {
         if (cancelled) return
@@ -497,7 +518,10 @@ export function useAgentHarness(
           const merged = mergeRemoteAndLocalEvents(remoteEvents, localEvents)
           saveSessionEvents(targetCanvasId, merged, window.localStorage)
           void syncRemoteAgentEvents(targetCanvasId, merged)
-          if (!busyRef.current) {
+          if (busyRef.current) {
+            pendingRemotePrefixRef.current = remoteEvents
+          } else {
+            pendingRemotePrefixRef.current = null
             reloadSessionFromStorage(lock.snapshot().owned)
           }
           return
@@ -510,9 +534,22 @@ export function useAgentHarness(
 
     return () => {
       cancelled = true
+      const remotePrefix = pendingRemotePrefixRef.current
+      if (remotePrefix !== null) {
+        const currentEvents = session.events()
+        const merged = mergeRemoteAndLocalEvents(remotePrefix, currentEvents)
+        saveSessionEvents(targetCanvasId, merged, window.localStorage)
+      }
       session.setPersistenceHooks(undefined)
     }
-  }, [lock, reloadSessionFromStorage, session, syncViewFromSession, targetCanvasId])
+  }, [
+    enableRemoteSync,
+    lock,
+    reloadSessionFromStorage,
+    session,
+    syncViewFromSession,
+    targetCanvasId,
+  ])
   const [busy, setBusy] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
@@ -1427,12 +1464,31 @@ export function useAgentHarness(
               pendingDepsRef.current = null
               harnessRef.current = buildHarnessInstance()
             }
-            setCanRetry(harnessRef.current?.canRetry() ?? false)
+            if (pendingRemotePrefixRef.current !== null) {
+              // 轮次结束后将已合并远端前缀的完整历史重新加载进当前会话实例与界面视图。
+              const merged = mergeRemoteAndLocalEvents(
+                pendingRemotePrefixRef.current,
+                sessionRef.current.events(),
+              )
+              saveSessionEvents(targetCanvasId, merged, window.localStorage)
+              pendingRemotePrefixRef.current = null
+              reloadSessionFromStorage(false)
+            } else {
+              setCanRetry(harnessRef.current?.canRetry() ?? false)
+            }
           }
         }
       }
     },
-    [applyEvent, buildHarnessInstance, clearAllStreamingGhosts, finalizeStream, finalizeThinking],
+    [
+      applyEvent,
+      buildHarnessInstance,
+      clearAllStreamingGhosts,
+      finalizeStream,
+      finalizeThinking,
+      reloadSessionFromStorage,
+      targetCanvasId,
+    ],
   )
 
   const ensureSendLock = useCallback(() => {
@@ -1542,24 +1598,34 @@ export function useAgentHarness(
       }
       sessionRef.current.flush()
       if (sessionActive.current) {
-        const nextView = deriveSessionView(sessionRef.current.events())
-        setEntries(nextView.entries)
-        setRecords(nextView.records)
-        setEpisodes(nextView.episodes)
-        setEpisodePrompts(nextView.episodePrompts)
-        setEpisodeModels(nextView.episodeModels)
-        setInstructionEpisodes(nextView.instructionEpisodes)
+        if (pendingRemotePrefixRef.current !== null) {
+          const merged = mergeRemoteAndLocalEvents(
+            pendingRemotePrefixRef.current,
+            sessionRef.current.events(),
+          )
+          saveSessionEvents(targetCanvasId, merged, window.localStorage)
+          pendingRemotePrefixRef.current = null
+          reloadSessionFromStorage(false)
+        } else {
+          const nextView = deriveSessionView(sessionRef.current.events())
+          setEntries(nextView.entries)
+          setRecords(nextView.records)
+          setEpisodes(nextView.episodes)
+          setEpisodePrompts(nextView.episodePrompts)
+          setEpisodeModels(nextView.episodeModels)
+          setInstructionEpisodes(nextView.instructionEpisodes)
+          harnessRef.current = buildHarnessInstance()
+          setCanRetry(harnessRef.current.canRetry())
+        }
         setPendingApproval(null)
         setPendingSteers([])
         setBusy(false)
         setActiveTurnId(null)
         setActiveEpisode(null)
         setLastCompletedTurn(null)
-        harnessRef.current = buildHarnessInstance()
-        setCanRetry(harnessRef.current.canRetry())
       }
     },
-    [buildHarnessInstance, clearAllStreamingGhosts],
+    [buildHarnessInstance, clearAllStreamingGhosts, reloadSessionFromStorage, targetCanvasId],
   )
 
   const steer = useCallback((raw: string): boolean => {
