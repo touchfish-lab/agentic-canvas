@@ -230,6 +230,6 @@ test.describe('F4 & F5 Agent 对话、原地回执与保护、中断恢复、审
     await ensureRightDrawerOpen(page)
     const workbench = page.getByTestId('right-workbench')
     await expect(workbench).toContainText('解释选中元素的内容')
-    await expect(workbench).toContainText('针对提及的 1 个画布元素')
+    await expect(workbench).toContainText('当前选中了 1 个画布元素')
   })
 })
