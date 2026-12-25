@@ -24,6 +24,7 @@ import {
   buildConnectorElement,
   buildShapeElement,
   buildUserCreateTransaction,
+  buildUserDeleteTransaction,
 } from '../../../canvas/interactions/userTransactions'
 import { createOpenAICompatibleProvider } from '../../runtime'
 import type { AgentEvent, AgentRuntime } from '../../../shared/agent-runtime'
@@ -1211,4 +1212,450 @@ it('#363 重试只回传已有结果再断网时，本轮不累计旧事务', as
       .filter((e) => e.kind === 'error')
       .map((e) => e.appliedTransactions),
   ).toEqual([1, 0, 0])
+})
+
+it('重试命中 create_elements 复放时回绑 tempId，后续同 episode 重复 tempId 被拦且可用复放真实 ID 建连线', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let attempt = 0
+  let replayedPair: readonly string[] = []
+  const createCall = (callId: string): ToolCall => ({
+    toolName: 'create_elements',
+    callId,
+    input: {
+      elements: [
+        {
+          tempId: 'tmp-left',
+          kind: 'shape',
+          shapeKind: 'rectangle',
+          text: '节点左',
+          position: { x: 40, y: 40 },
+          size: { width: 120, height: 60 },
+        },
+        {
+          tempId: 'tmp-right',
+          kind: 'shape',
+          shapeKind: 'rectangle',
+          text: '节点右',
+          position: { x: 260, y: 40 },
+          size: { width: 120, height: 60 },
+        },
+      ],
+    },
+  })
+  const runtime: AgentRuntime = {
+    async *converse() {
+      const episode = 'temp-replay-' + ++attempt
+      yield { kind: 'episode-started', episode }
+      if (attempt === 1) {
+        yield { kind: 'tool-call', episode, call: createCall('c-create-1') }
+        yield {
+          kind: 'error',
+          error: { code: 'network_error', message: '首轮断网', retryable: true },
+        }
+        yield { kind: 'turn-done' }
+        return
+      }
+      // 1) 复放首轮 create_elements，同时将 tmp-left / tmp-right 回绑进新 episode 的 TempIdMapper
+      yield { kind: 'tool-call', episode, call: createCall('c-create-2') }
+      // 2) 后续尝试复用已回绑的 tmp-left，应触发 tempId 已绑定校验错误
+      yield {
+        kind: 'tool-call',
+        episode,
+        call: {
+          toolName: 'create_elements',
+          callId: 'c-dup-temp',
+          input: {
+            elements: [
+              {
+                tempId: 'tmp-left',
+                kind: 'text',
+                text: '冲突节点',
+                position: { x: 40, y: 200 },
+                size: { width: 120, height: 40 },
+              },
+            ],
+          },
+        },
+      }
+      // 3) 使用复放结果返回的真实 ID 建连线成功
+      yield {
+        kind: 'tool-call',
+        episode,
+        call: {
+          toolName: 'connect_elements',
+          callId: 'c-connect-2',
+          input: {
+            connections: [
+              {
+                fromId: replayedPair[0],
+                toId: replayedPair[1],
+                text: '流向',
+              },
+            ],
+          },
+        },
+      }
+      yield { kind: 'turn-done' }
+    },
+    resume: (_callId, result) => {
+      if (result.callId === 'c-create-2' && result.ok) {
+        replayedPair = result.affectedIds
+      }
+    },
+    tools: () => [],
+  }
+
+  const view = renderHook(() => useAgentHarness({ ...panelDeps, runtime }, CANVAS_ID))
+  await act(() => view.result.current.send('创建左右节点并连线'))
+  expect(Object.keys(store.getDocument().elements)).toHaveLength(2)
+
+  await act(() => view.result.current.retry())
+  const results = new AgentSession(CANVAS_ID)
+    .events()
+    .filter((event) => event.kind === 'tool-result')
+    .map((event) => event.result)
+  const dupResult = results.find((res) => res.callId === 'c-dup-temp')
+  expect(dupResult).toMatchObject({
+    ok: false,
+    code: 'invalid_params',
+    path: '/elements/0/tempId',
+  })
+  const all = Object.values(store.getDocument().elements)
+  expect(all.filter((el) => el.type === 'shape')).toHaveLength(2)
+  expect(all.filter((el) => el.type === 'connector')).toHaveLength(1)
+})
+
+it('首轮新建元素被用户删除后再重试，不会复放已删元素而会重新创建', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let attempt = 0
+  const createCall = (callId: string): ToolCall => ({
+    toolName: 'create_elements',
+    callId,
+    input: {
+      elements: [
+        {
+          tempId: 'tmp-recreate',
+          kind: 'text',
+          text: '需重建节点',
+          position: { x: 40, y: 40 },
+          size: { width: 140, height: 50 },
+        },
+      ],
+    },
+  })
+  const runtime: AgentRuntime = {
+    async *converse() {
+      const episode = 'recreate-' + ++attempt
+      yield { kind: 'episode-started', episode }
+      yield { kind: 'tool-call', episode, call: createCall('c-' + attempt) }
+      if (attempt === 1) {
+        yield {
+          kind: 'error',
+          error: { code: 'network_error', message: '首轮失败', retryable: true },
+        }
+      }
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+
+  const view = renderHook(() => useAgentHarness({ ...panelDeps, runtime }, CANVAS_ID))
+  await act(() => view.result.current.send('新建文本'))
+  const firstIds = Object.keys(store.getDocument().elements)
+  expect(firstIds).toHaveLength(1)
+
+  act(() => {
+    store.applyTransaction(buildUserDeleteTransaction(firstIds))
+  })
+  expect(Object.keys(store.getDocument().elements)).toHaveLength(0)
+
+  await act(() => view.result.current.retry())
+  const recreated = Object.values(store.getDocument().elements)
+  expect(recreated).toHaveLength(1)
+  expect(recreated[0]?.id).not.toBe(firstIds[0])
+})
+
+it('受限 MentionScope 下重试恢复首轮已建草稿，可继续更新首轮草稿而不误拦', async () => {
+  const store = createCanvasStore()
+  const anchor = buildShapeElement({ x: 20, y: 20 }, 'rectangle', '基准卡片')
+  const unrelated = buildShapeElement({ x: 520, y: 20 }, 'rectangle', '无关卡片')
+  store.applyTransaction(buildUserCreateTransaction([anchor, unrelated]))
+
+  const { panelDeps } = createAppAssembly(store, {
+    getMentionedIds: () => [anchor.id],
+  })
+  let attempt = 0
+  let createdDraftId = ''
+  const runtime: AgentRuntime = {
+    async *converse() {
+      const episode = 'draft-scope-' + ++attempt
+      yield { kind: 'episode-started', episode }
+      if (attempt === 1) {
+        yield {
+          kind: 'tool-call',
+          episode,
+          call: {
+            toolName: 'create_elements',
+            callId: 'c-draft-1',
+            input: {
+              elements: [
+                {
+                  tempId: 'tmp-note',
+                  kind: 'shape',
+                  shapeKind: 'rectangle',
+                  text: '首轮补充草稿',
+                  position: { x: 220, y: 20 },
+                  size: { width: 140, height: 60 },
+                },
+              ],
+            },
+          },
+        }
+        yield {
+          kind: 'error',
+          error: { code: 'network_error', message: '中途中断', retryable: true },
+        }
+        yield { kind: 'turn-done' }
+        return
+      }
+      yield {
+        kind: 'tool-call',
+        episode,
+        call: {
+          toolName: 'update_elements',
+          callId: 'c-draft-2',
+          input: {
+            updates: [{ elementId: createdDraftId, text: '重试轮完善后的草稿' }],
+          },
+        },
+      }
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+
+  const view = renderHook(() => useAgentHarness({ ...panelDeps, runtime }, CANVAS_ID))
+  await act(() => view.result.current.send('只针对这个节点补充细节'))
+  createdDraftId = Object.keys(store.getDocument().elements).find(
+    (id) => id !== anchor.id && id !== unrelated.id,
+  )!
+  expect(createdDraftId).toBeTruthy()
+
+  await act(() => view.result.current.retry())
+  expect((store.getDocument().elements[createdDraftId] as { text?: string }).text).toBe(
+    '重试轮完善后的草稿',
+  )
+})
+
+it('前次为编辑指令而当前已切到 Ask 只读模式时，retry 提示冲突且不启动执行', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let calls = 0
+  const runtime: AgentRuntime = {
+    async *converse() {
+      calls += 1
+      yield { kind: 'episode-started', episode: 'ep-mode-' + calls }
+      yield {
+        kind: 'error',
+        error: { code: 'network_error', message: '连接超时', retryable: true },
+      }
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+
+  const view = renderHook(
+    ({ mode }: { readonly mode: 'edit' | 'ask' }) =>
+      useAgentHarness({ ...panelDeps, runtime }, CANVAS_ID, { writeMode: mode }),
+    { initialProps: { mode: 'edit' as 'edit' | 'ask' } },
+  )
+
+  await act(() => view.result.current.send('新增流程节点'))
+  expect(calls).toBe(1)
+  expect(view.result.current.canRetry).toBe(true)
+
+  view.rerender({ mode: 'ask' })
+  await act(() => view.result.current.retry())
+
+  expect(calls).toBe(1)
+  expect(view.result.current.notice).toContain('「Ask 只读」模式')
+  expect(view.result.current.canRetry).toBe(true)
+})
+
+it('detachForSwitch 在 store.reset 之前核对已提交事务并写入中断记录', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  let releaseStream!: () => void
+  const waitTurn = new Promise<void>((resolve) => {
+    releaseStream = resolve
+  })
+  const runtime: AgentRuntime = {
+    async *converse() {
+      yield { kind: 'episode-started', episode: 'ep-switch-reconcile' }
+      yield {
+        kind: 'tool-call',
+        episode: 'ep-switch-reconcile',
+        call: {
+          toolName: 'create_elements',
+          callId: 'c-before-switch',
+          input: {
+            elements: [
+              {
+                tempId: 'tmp-1',
+                kind: 'text',
+                text: '切换前已提交',
+                position: { x: 20, y: 20 },
+                size: { width: 120, height: 40 },
+              },
+            ],
+          },
+        },
+      }
+      await waitTurn
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+
+  const view = renderHook(() => useAgentHarness({ ...panelDeps, runtime }, CANVAS_ID))
+  const sendPromise = view.result.current.send('创建一个文本后挂起')
+
+  await waitFor(() => {
+    expect(store.getSnapshot().transactions).toHaveLength(1)
+    expect(view.result.current.busy).toBe(true)
+  })
+
+  act(() => {
+    view.result.current.detachForSwitch?.('切换画布，生成已中断')
+    store.reset()
+  })
+  releaseStream()
+  await act(() => sendPromise)
+
+  const events = new AgentSession(CANVAS_ID).events()
+  const interruptedTurn = events.find((e) => e.kind === 'turn' && e.status === 'interrupted')
+  const interruptedError = events.find(
+    (e) => e.kind === 'error' && e.message.includes('切换画布，生成已中断'),
+  )
+  expect(interruptedTurn).toBeDefined()
+  expect(interruptedError).toBeDefined()
+  expect(interruptedError?.kind === 'error' ? interruptedError.message : '').toContain(
+    '本轮已应用 1 个事务',
+  )
+})
+
+it('跨标签页 storage 事件在空闲时自动重新加载最新会话历史，接管锁时不覆盖新历史', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  // 模拟先被另一标签页持有锁
+  window.localStorage.setItem(
+    lockKey(),
+    JSON.stringify({ owner: 'other-tab-owner', expiresAt: Date.now() + CANVAS_AGENT_LOCK_TTL_MS }),
+  )
+
+  const view = renderHook(() => useAgentHarness(panelDeps, CANVAS_ID))
+  await waitFor(() => {
+    expect(view.result.current.locked).toBe(true)
+  })
+
+  // 另一标签页写入新历史并释放锁
+  const otherTab = new AgentSession(CANVAS_ID)
+  otherTab.append({
+    kind: 'user',
+    turnId: 't-remote',
+    text: '另一标签页的提问',
+  })
+  otherTab.append({
+    kind: 'assistant',
+    turnId: 't-remote',
+    text: '另一标签页的回复',
+  })
+  otherTab.append({ kind: 'turn', turnId: 't-remote', status: 'finished' })
+  otherTab.flush()
+
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: agentSessionStorageKey(CANVAS_ID) }))
+  })
+
+  await waitFor(() => {
+    expect(
+      view.result.current.entries.some((e) => e.kind === 'user' && e.text === '另一标签页的提问'),
+    ).toBe(true)
+    expect(
+      view.result.current.entries.some(
+        (e) => e.kind === 'agent-text' && e.text === '另一标签页的回复',
+      ),
+    ).toBe(true)
+  })
+
+  // 释放另一标签页的锁并等待接管，确认接管后不会用旧内存覆盖其他标签页记录
+  window.localStorage.removeItem(lockKey())
+  await waitFor(
+    () => {
+      expect(view.result.current.locked).toBe(false)
+    },
+    { timeout: 3000 },
+  )
+  const persisted = new AgentSession(CANVAS_ID).events()
+  expect(persisted.some((e) => e.kind === 'user' && e.text === '另一标签页的提问')).toBe(true)
+})
+
+it('loop_detected 熔断触发后记录可重试错误与已提交事务数，且保持 lastCompletedTurn 为 null', async () => {
+  const store = createCanvasStore()
+  const { panelDeps } = createAppAssembly(store)
+  const runtime: AgentRuntime = {
+    async *converse() {
+      yield { kind: 'episode-started', episode: 'ep-loop-guard' }
+      // 第 1 步成功提交 1 条事务，随后连续 3 步触发相同工具错误以触发 loop_detected 熔断
+      yield {
+        kind: 'tool-call',
+        episode: 'ep-loop-guard',
+        call: {
+          callId: 'c-ok',
+          toolName: 'create_elements',
+          input: {
+            elements: [
+              {
+                tempId: 'tmp-ok',
+                kind: 'text',
+                text: '熔断前已创建',
+                position: { x: 20, y: 20 },
+                size: { width: 120, height: 40 },
+              },
+            ],
+          },
+        },
+      }
+      for (let i = 1; i <= 3; i += 1) {
+        yield {
+          kind: 'tool-call',
+          episode: 'ep-loop-guard',
+          call: {
+            callId: `c-bad-${i}`,
+            toolName: 'update_elements',
+            input: { updates: [{ elementId: 'missing-id', text: '不会成功' }] },
+          },
+        }
+      }
+      yield { kind: 'turn-done' }
+    },
+    resume: () => {},
+    tools: () => [],
+  }
+
+  const view = renderHook(() => useAgentHarness({ ...panelDeps, runtime }, CANVAS_ID))
+  await act(() => view.result.current.send('创建后触发连续错误熔断'))
+
+  expect(view.result.current.lastCompletedTurn).toBeNull()
+  expect(view.result.current.lastStopReason).toBe('loop_detected')
+  const errEntry = view.result.current.entries.find((e) => e.kind === 'error')
+  expect(errEntry).toBeDefined()
+  expect(errEntry?.kind === 'error' ? errEntry.retryable : false).toBe(true)
+  expect(errEntry?.kind === 'error' ? errEntry.appliedTransactions : -1).toBe(1)
 })

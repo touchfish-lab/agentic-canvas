@@ -375,6 +375,56 @@ describe('useCanvasUndo(M2)', () => {
     expect(after?.position).toEqual({ x: 80, y: 120 })
     expect((after as { text?: string } | undefined)?.text).toBe('人工微调后的标题')
   })
+
+  it('按指令整组撤回多个重试 episode 时原子回滚全部变更并支持一键重做', () => {
+    const store = createCanvasStore()
+    const base = buildShapeElement({ x: 20, y: 20 }, 'rectangle', '既有节点')
+    const created1 = buildShapeElement({ x: 220, y: 20 }, 'rectangle', '首轮新增')
+    const created2 = buildShapeElement({ x: 420, y: 20 }, 'rectangle', '重试新增')
+
+    act(() => {
+      store.applyTransaction(buildUserCreateTransaction([base], 'ep-base'))
+      store.applyTransaction(buildUserCreateTransaction([created1], 'ep-attempt-1'))
+      store.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: base.id, patch: { text: '首轮修改' } }],
+          'ep-attempt-1',
+        ),
+      )
+      store.applyTransaction(buildUserCreateTransaction([created2], 'ep-attempt-2'))
+      store.applyTransaction(
+        buildUserUpdateTransaction(
+          [{ elementId: base.id, patch: { text: '重试修改' } }],
+          'ep-attempt-2',
+        ),
+      )
+    })
+
+    const view = renderHook(() => useCanvasUndo(store))
+    const preview = view.result.current.previewEpisodesRevert(['ep-attempt-1', 'ep-attempt-2'])
+    expect(preview.canRevert).toBe(true)
+    expect(preview.deleteCount).toBe(2)
+    expect(preview.updateCount).toBe(1)
+
+    let res: { ok: boolean } = { ok: false }
+    act(() => {
+      res = view.result.current.revertEpisodes(['ep-attempt-1', 'ep-attempt-2'])
+    })
+
+    expect(res.ok).toBe(true)
+    expect(Object.keys(store.getDocument().elements)).toEqual([base.id])
+    expect((store.getDocument().elements[base.id] as { text?: string }).text).toBe('既有节点')
+    expect(view.result.current.revertedEpisodes.has('ep-attempt-1')).toBe(true)
+    expect(view.result.current.revertedEpisodes.has('ep-attempt-2')).toBe(true)
+
+    act(() => view.result.current.redo())
+    expect(Object.keys(store.getDocument().elements).sort()).toEqual(
+      [base.id, created1.id, created2.id].sort(),
+    )
+    expect((store.getDocument().elements[base.id] as { text?: string }).text).toBe('重试修改')
+    expect(view.result.current.revertedEpisodes.has('ep-attempt-1')).toBe(false)
+    expect(view.result.current.revertedEpisodes.has('ep-attempt-2')).toBe(false)
+  })
 })
 it('非 Mac 的 Ctrl+Y 重做，保留无关节点引用', () => {
   const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, 'platform')

@@ -499,6 +499,7 @@ function renderEntryNode(
 function AgentPanelControlled(props: AgentPanelProps) {
   const harness = useAgentHarness(props.deps, props.canvasId ?? DEFAULT_CANVAS_ID, {
     imageMode: props.imageMode ?? 'native',
+    ...(props.writeMode === undefined ? {} : { writeMode: props.writeMode }),
   })
   return <AgentPanelView {...props} harness={harness} />
 }
@@ -553,6 +554,7 @@ function AgentPanelView({
     entries,
     records,
     episodes,
+    instructionEpisodes,
     busy,
     activeTurnId: harnessActiveTurnId,
     send,
@@ -587,20 +589,7 @@ function AgentPanelView({
   const importInputRef = useRef<HTMLInputElement>(null)
   const { composerInputRef, caret, setSelection, restoreRef } = useComposerInput(input)
   const contextControlRef = useRef<AddContextControlHandle>(null)
-  const [mentionTurnTracker] = useState(() => {
-    let lastIds: readonly string[] = []
-    let token = 0
-    return {
-      begin(ids?: readonly string[]) {
-        token += 1
-        if (ids !== undefined) lastIds = ids
-        return { token, ids: lastIds }
-      },
-      isCurrent(candidate: number) {
-        return token === candidate
-      },
-    }
-  })
+  const submitTokenRef = useRef(0)
   /** 消息/执行记录抽屉:发送时自动展开,用户可收起看画布 */
   const [threadOpen, setThreadOpen] = useState(true)
   const lastUserTurn = entries.reduce(
@@ -796,20 +785,10 @@ function AgentPanelView({
     [deps, onHoverHighlight],
   )
 
-  const handleRetryWithMentions = useCallback(async () => {
+  const handleRetry = useCallback(async () => {
     setPausedForTurn(null)
-    const { token, ids: prevMentions } = mentionTurnTracker.begin()
-    if (prevMentions.length > 0) {
-      onMentionedIdsChange?.(prevMentions)
-    }
-    try {
-      await retry()
-    } finally {
-      if (mentionTurnTracker.isCurrent(token)) {
-        onMentionedIdsChange?.([])
-      }
-    }
-  }, [mentionTurnTracker, onMentionedIdsChange, retry])
+    await retry()
+  }, [retry])
 
   const handleSubmit = (suggestion?: string) => {
     if (pendingApproval !== null || locked || harness.preparing || attachment.reading) return
@@ -831,7 +810,7 @@ function AgentPanelView({
     if (outgoing === null) return
     const title = suggestion ?? input.trim()
     const activeMentionIds = mentionedElements.map((item) => item.id)
-    const { token } = mentionTurnTracker.begin(activeMentionIds)
+    const token = (submitTokenRef.current += 1)
     onMentionedIdsChange?.(activeMentionIds)
     void send(outgoing.text, images, () => {
       outgoing.consume()
@@ -841,7 +820,7 @@ function AgentPanelView({
       setImageError(null)
       setThreadOpen(true)
     }).finally(() => {
-      if (mentionTurnTracker.isCurrent(token)) {
+      if (submitTokenRef.current === token) {
         onMentionedIdsChange?.([])
       }
     })
@@ -870,50 +849,115 @@ function AgentPanelView({
     return () => window.clearTimeout(timer)
   }, [externalPrompt, queueBlocked, send, onExternalPromptConsumed])
 
-  // sidebar 模式下将消息与工具执行按 turn 交错编排,模拟 Cursor/Claude Code 流式步骤卡
-  const recordsByEpisode = useMemo(() => {
-    const grouped = new Map<string, Map<string, ExecutionRecordEntry[]>>()
-    for (const record of records) {
-      const key = record.turnId ?? `__ep__${record.episode}`
-      const episodes = grouped.get(key) ?? new Map<string, ExecutionRecordEntry[]>()
-      grouped.set(key, episodes)
-      const group = episodes.get(record.episode)
-      if (group) group.push(record)
-      else episodes.set(record.episode, [record])
-    }
-    return grouped
-  }, [records])
+  // sidebar 模式下将消息与工具执行按原始指令分组，重试轮次并入对应用户指令下
   const sidebarTurns = useMemo(() => {
     if (!isSidebar) return []
     interface TurnBucket {
       readonly key: string
+      readonly turnIds: string[]
       readonly entries: ChatEntry[]
       readonly records: ExecutionRecordEntry[]
       readonly episodes: string[]
+      readonly recordsByEpisode: Map<string, ExecutionRecordEntry[]>
     }
     const buckets: TurnBucket[] = []
-    const byTurn = new Map<string, TurnBucket>()
+    const byBucketKey = new Map<string, TurnBucket>()
+    const turnToBucket = new Map<string, string>()
+    const episodeToBucket = new Map<string, string>()
+    const userTurnIds = new Set<string>()
+    for (const entry of entries) {
+      if (entry.kind === 'user' && entry.turnId !== undefined) {
+        userTurnIds.add(entry.turnId)
+      }
+    }
     const ensureBucket = (key: string): TurnBucket => {
-      const existing = byTurn.get(key)
+      const existing = byBucketKey.get(key)
       if (existing !== undefined) return existing
-      const created: TurnBucket = { key, entries: [], records: [], episodes: [] }
-      byTurn.set(key, created)
+      const created: TurnBucket = {
+        key,
+        turnIds: [],
+        entries: [],
+        records: [],
+        episodes: [],
+        recordsByEpisode: new Map(),
+      }
+      byBucketKey.set(key, created)
       buckets.push(created)
       return created
     }
 
+    let currentInstructionKey: string | null = null
     for (const entry of entries) {
-      const bucket = ensureBucket(entry.turnId ?? '__orphan__')
+      let bucketKey: string
+      if (entry.turnId !== undefined) {
+        const mapped = turnToBucket.get(entry.turnId)
+        if (mapped !== undefined) {
+          bucketKey = mapped
+        } else if (entry.kind === 'user' || userTurnIds.has(entry.turnId)) {
+          bucketKey = entry.turnId
+          currentInstructionKey = entry.turnId
+          turnToBucket.set(entry.turnId, bucketKey)
+        } else if (currentInstructionKey !== null) {
+          bucketKey = currentInstructionKey
+          turnToBucket.set(entry.turnId, bucketKey)
+        } else {
+          bucketKey = entry.turnId
+          turnToBucket.set(entry.turnId, bucketKey)
+        }
+      } else {
+        bucketKey = '__orphan__'
+      }
+      const bucket = ensureBucket(bucketKey)
+      if (entry.turnId !== undefined && !bucket.turnIds.includes(entry.turnId)) {
+        bucket.turnIds.push(entry.turnId)
+      }
       bucket.entries.push(entry)
     }
+
     for (const record of records) {
-      const key = record.turnId ?? `__ep__${record.episode}`
-      const bucket = ensureBucket(key)
+      let bucketKey =
+        record.turnId !== undefined
+          ? turnToBucket.get(record.turnId)
+          : episodeToBucket.get(record.episode)
+      if (bucketKey === undefined) {
+        const group = instructionEpisodes?.[record.episode]
+        if (group !== undefined) {
+          for (const sibling of group) {
+            const matched = episodeToBucket.get(sibling)
+            if (matched !== undefined) {
+              bucketKey = matched
+              break
+            }
+          }
+        }
+      }
+      if (
+        bucketKey === undefined &&
+        record.turnId !== undefined &&
+        !userTurnIds.has(record.turnId) &&
+        currentInstructionKey !== null
+      ) {
+        bucketKey = currentInstructionKey
+      }
+      if (bucketKey === undefined) {
+        bucketKey = record.turnId ?? `__ep__${record.episode}`
+      }
+      if (record.turnId !== undefined && !turnToBucket.has(record.turnId)) {
+        turnToBucket.set(record.turnId, bucketKey)
+      }
+      episodeToBucket.set(record.episode, bucketKey)
+      const bucket = ensureBucket(bucketKey)
+      if (record.turnId !== undefined && !bucket.turnIds.includes(record.turnId)) {
+        bucket.turnIds.push(record.turnId)
+      }
       bucket.records.push(record)
       if (!bucket.episodes.includes(record.episode)) bucket.episodes.push(record.episode)
+      const epGroup = bucket.recordsByEpisode.get(record.episode)
+      if (epGroup !== undefined) epGroup.push(record)
+      else bucket.recordsByEpisode.set(record.episode, [record])
     }
     return buckets
-  }, [entries, records, isSidebar])
+  }, [entries, records, isSidebar, instructionEpisodes])
 
   // Agent 回复里与本轮工具结果原文重复的部分不再渲染(issue #163)。
   // 右侧协作舱与全屏对话视图复用同一会话源,两处按同一份对照表取舍,行为一致。
@@ -934,12 +978,13 @@ function AgentPanelView({
   // 最多只有一个 turn 渲染 exec-live-status，确保运行中 DOM 节点数恒为 1（issue #197）
   const liveTurnKey = useMemo(() => {
     if (!isSidebar || liveStatus === null) return null
+    const byEpisode = sidebarTurns.find((turn) => turn.episodes.includes(liveStatus.episode))
+    if (byEpisode !== undefined) return byEpisode.key
     if (liveStatus.turnId !== undefined) {
-      const matched = sidebarTurns.find((turn) => turn.key === liveStatus.turnId)
+      const matched = sidebarTurns.find((turn) => turn.turnIds.includes(liveStatus.turnId!))
       if (matched !== undefined) return matched.key
     }
-    const byEpisode = sidebarTurns.find((turn) => turn.episodes.includes(liveStatus.episode))
-    return byEpisode?.key ?? null
+    return null
   }, [isSidebar, liveStatus, sidebarTurns])
 
   const latest = !busy && canRetry ? latestTurnError(entries) : null
@@ -1027,51 +1072,50 @@ function AgentPanelView({
                       {userAndThinking.length > 0 && (
                         <ol className="message-list">
                           {userAndThinking.map((entry) =>
-                            renderEntryNode(entry, handleRetryWithMentions, false, replyTexts),
+                            renderEntryNode(entry, handleRetry, false, replyTexts),
                           )}
                         </ol>
                       )}
                       {turn.records.length > 0 && (
                         <div className="sidebar-turn-tools" aria-label="执行记录">
-                          {isLiveTurn ? (
-                            <LiveExecutionStatusRow
-                              status={liveStatus}
-                              latestFailure={findLatestLiveFailure(turn.records, {
-                                turnId: liveStatus.turnId,
-                                episode: liveStatus.episode,
-                              })}
-                            />
-                          ) : (
-                            turn.episodes.map((ep) => {
-                              const epRecords = recordsByEpisode.get(turn.key)?.get(ep) ?? []
-                              // 编号按全局 episode 顺序,而非单 turn 内索引(每轮通常仅 1 个 episode);
-                              // 未登记的 episode 回落到本轮顺序,避免显示「指令 0」。
-                              const globalIndex = episodes.indexOf(ep)
-                              const episodeNumber =
-                                globalIndex >= 0 ? globalIndex + 1 : turn.episodes.indexOf(ep) + 1
+                          {turn.episodes.map((ep) => {
+                            if (isLiveTurn && liveStatus.episode === ep) {
                               return (
-                                <EpisodeExecutionGroup
-                                  key={ep}
-                                  episode={ep}
-                                  episodeNumber={episodeNumber}
-                                  records={epRecords}
-                                  onHighlight={deps.onHighlight}
-                                  elementLabels={elementLabels}
-                                  isReverted={revertedEpisodes?.has(ep) ?? false}
-                                  onRevertEpisode={onRevertEpisode}
-                                  onTransientHighlight={onTransientHighlight}
-                                  onTransientFocus={onTransientFocus}
-                                  onTransientBlur={onTransientBlur}
-                                  focusNonce={
-                                    focusedEpisode?.episode === ep
-                                      ? focusedEpisode.nonce
-                                      : undefined
-                                  }
-                                  inline
+                                <LiveExecutionStatusRow
+                                  key={`live-${ep}`}
+                                  status={liveStatus}
+                                  latestFailure={findLatestLiveFailure(turn.records, {
+                                    turnId: liveStatus.turnId,
+                                    episode: liveStatus.episode,
+                                  })}
                                 />
                               )
-                            })
-                          )}
+                            }
+                            const epRecords = turn.recordsByEpisode.get(ep) ?? []
+                            // 编号按全局 episode 顺序；未登记的 episode 回退到本轮顺序，避免显示「指令 0」。
+                            const globalIndex = episodes.indexOf(ep)
+                            const episodeNumber =
+                              globalIndex >= 0 ? globalIndex + 1 : turn.episodes.indexOf(ep) + 1
+                            return (
+                              <EpisodeExecutionGroup
+                                key={ep}
+                                episode={ep}
+                                episodeNumber={episodeNumber}
+                                records={epRecords}
+                                onHighlight={deps.onHighlight}
+                                elementLabels={elementLabels}
+                                isReverted={revertedEpisodes?.has(ep) ?? false}
+                                onRevertEpisode={onRevertEpisode}
+                                onTransientHighlight={onTransientHighlight}
+                                onTransientFocus={onTransientFocus}
+                                onTransientBlur={onTransientBlur}
+                                focusNonce={
+                                  focusedEpisode?.episode === ep ? focusedEpisode.nonce : undefined
+                                }
+                                inline
+                              />
+                            )
+                          })}
                         </div>
                       )}
                       {visibleReplies.length > 0 && (
@@ -1079,7 +1123,7 @@ function AgentPanelView({
                           {visibleReplies.map((entry) =>
                             renderEntryNode(
                               entry,
-                              handleRetryWithMentions,
+                              handleRetry,
                               entry === retryTarget,
                               replyTexts,
                               onOpenProviderSettings,
@@ -1109,7 +1153,7 @@ function AgentPanelView({
                     {visibleEntries.map((entry) =>
                       renderEntryNode(
                         entry,
-                        handleRetryWithMentions,
+                        handleRetry,
                         entry === retryTarget,
                         replyTexts,
                         onOpenProviderSettings,

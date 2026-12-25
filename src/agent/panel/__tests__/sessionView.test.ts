@@ -84,4 +84,48 @@ describe('deriveSessionView', () => {
       throw new Error('expected success result')
     expect(record.result.affectedIds).toEqual(['el-1'])
   })
+
+  it('重试轮次继承原始用户指令提示词并归入同一 instructionEpisodes 分组', () => {
+    const events: AgentSessionEvent[] = [
+      { kind: 'user', id: 'u1', at: 1, turnId: 't1', text: '画出微服务登录架构' },
+      {
+        kind: 'tool-call',
+        id: 'tc1',
+        at: 2,
+        turnId: 't1',
+        episode: 'ep-1',
+        call: { callId: 'c1', toolName: 'create_elements', input: { elements: [] } },
+      },
+      { kind: 'turn', id: 'end1', at: 3, turnId: 't1', status: 'interrupted' },
+      // 重试轮（无新的 user 事件）
+      {
+        kind: 'tool-call',
+        id: 'tc2',
+        at: 4,
+        turnId: 't2',
+        episode: 'ep-2',
+        call: { callId: 'c2', toolName: 'create_elements', input: { elements: [] } },
+      },
+      { kind: 'turn', id: 'end2', at: 5, turnId: 't2', status: 'finished' },
+      // 下一条独立用户指令
+      { kind: 'user', id: 'u2', at: 6, turnId: 't3', text: '改成深色主题' },
+      {
+        kind: 'tool-call',
+        id: 'tc3',
+        at: 7,
+        turnId: 't3',
+        episode: 'ep-3',
+        call: { callId: 'c3', toolName: 'update_elements', input: { updates: [] } },
+      },
+      { kind: 'turn', id: 'end3', at: 8, turnId: 't3', status: 'finished' },
+    ]
+
+    const view = deriveSessionView(events)
+    expect(view.episodePrompts['ep-1']).toBe('画出微服务登录架构')
+    expect(view.episodePrompts['ep-2']).toBe('画出微服务登录架构')
+    expect(view.episodePrompts['ep-3']).toBe('改成深色主题')
+    expect(view.instructionEpisodes['ep-1']).toEqual(['ep-1', 'ep-2'])
+    expect(view.instructionEpisodes['ep-2']).toEqual(['ep-1', 'ep-2'])
+    expect(view.instructionEpisodes['ep-3']).toEqual(['ep-3'])
+  })
 })

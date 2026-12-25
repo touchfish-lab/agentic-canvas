@@ -15,17 +15,24 @@ import {
   type StreamingGhostElement,
 } from '../harness'
 import { LIVE_STEER_PREFIX } from '../runtime/providers/runtime'
+import type { CanvasWriteMode } from '../runtime/providers/types'
 import { AgentSession } from '../session/session'
 import {
   clearRemoteAgentEvents,
   fetchRemoteAgentEvents,
   syncRemoteAgentEvents,
 } from '../session/remote'
+import {
+  agentSessionStorageKey,
+  saveSessionEvents,
+  trimSessionEventsToLimit,
+} from '../session/storage'
+import type { AgentSessionEvent } from '../session/types'
 import { CanvasAgentLock, getTabOwner } from '../session/canvasLock'
 import { describeAgentImages } from '../../canvas/visual/attachments'
-import { disposeSharedOcrProvider } from '../../canvas/visual/ocr'
 import {
   appliedTransactions,
+  collectInstructionCreatedIds,
   retryOutputs,
   retrySelection,
   stopMessage,
@@ -35,13 +42,212 @@ import { buildSessionHistory } from '../session/history'
 import { closeRunningRecords, deriveSessionView } from './sessionView'
 import { TurnDrafts } from './turnDrafts'
 import { deriveSessionDiagnostics, type SessionDiagnostics } from '../session/diagnostics'
+import { resolveActiveTransactions } from '../../canvas/attribution'
 import { onCanvasObservation } from '../../canvas/events'
-import type { PlannedChanges, ToolCall, ToolExecutionResult } from '../../shared/tool-protocol'
+import { isReadOnlyToolName } from '../../tools/read-only'
+import type { CanvasDocument } from '../../shared/element'
+import type { AttributedTransaction } from '../../shared/transaction'
+import type {
+  PlannedChanges,
+  ToolCall,
+  ToolExecutionFailure,
+  ToolExecutionResult,
+} from '../../shared/tool-protocol'
 import type { HarnessEvent, HarnessStopReason } from '../harness/types'
 import type { AgentPanelDeps, ChatEntry, ExecutionRecordEntry, PendingToolApproval } from './types'
 
+/** 组装层与 useAgentHarness 之间的内部桥接符号，保留对 AgentPanelDeps 浅拷贝的透传且不修改公开协议类型。 */
+export const ASSEMBLY_BRIDGE = Symbol('ac.assemblyBridge')
+
+export interface AssemblyBridge {
+  readonly writeMode: CanvasWriteMode
+  readonly getDocument: () => CanvasDocument
+  readonly getTransactions: () => readonly AttributedTransaction[]
+  readonly bindReplayedTempId: (episode: string, tempId: string, realId: string) => void
+  readonly setRetryDraftIdsProvider: (provider: (() => readonly string[]) | undefined) => void
+  readonly dispose: () => void
+}
+
+export type BridgedAgentPanelDeps = AgentPanelDeps & {
+  readonly [ASSEMBLY_BRIDGE]?: AssemblyBridge
+}
+
+export function getAssemblyBridge(deps: AgentPanelDeps): AssemblyBridge | undefined {
+  return (deps as BridgedAgentPanelDeps)[ASSEMBLY_BRIDGE]
+}
+
 const INPUT_SUMMARY_LIMIT = 120
 type ApprovalDecision = { approved: boolean; reason?: string }
+
+function computeRevertedEpisodesFromTransactions(
+  transactions: readonly AttributedTransaction[] | undefined,
+): ReadonlySet<string> | undefined {
+  if (transactions === undefined || transactions.length === 0) return undefined
+  const active = resolveActiveTransactions(transactions)
+  const activeTxIds = new Set(active.map((tx) => tx.id))
+  const totalByEp = new Map<string, number>()
+  const activeByEp = new Map<string, number>()
+  for (const tx of transactions) {
+    if (tx.reverts !== undefined && tx.reverts.length > 0) continue
+    totalByEp.set(tx.episode, (totalByEp.get(tx.episode) ?? 0) + 1)
+    if (activeTxIds.has(tx.id)) {
+      activeByEp.set(tx.episode, (activeByEp.get(tx.episode) ?? 0) + 1)
+    }
+  }
+  const reverted = new Set<string>()
+  for (const [ep, total] of totalByEp.entries()) {
+    if (total > 0 && (activeByEp.get(ep) ?? 0) === 0) reverted.add(ep)
+  }
+  return reverted
+}
+
+/** 混合重试批次仅对 remaining 试算前，先检查原完整参数内部是否存在重复标识，避免被过滤掩盖。 */
+function findMixedBatchDuplicateError(call: ToolCall): ToolExecutionFailure | null {
+  if (call.toolName === 'create_elements' && Array.isArray(call.input.elements)) {
+    const seen = new Set<string>()
+    for (let i = 0; i < call.input.elements.length; i += 1) {
+      const item = call.input.elements[i] as Record<string, unknown> | null | undefined
+      const tempId = item && typeof item === 'object' ? item.tempId : undefined
+      if (typeof tempId === 'string' && tempId.trim() !== '') {
+        if (seen.has(tempId)) {
+          return {
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'invalid_params',
+            path: `/elements/${i}/tempId`,
+            message: `tempId '${tempId}' 重复`,
+          }
+        }
+        seen.add(tempId)
+      }
+    }
+  } else if (call.toolName === 'update_elements' && Array.isArray(call.input.updates)) {
+    const seen = new Set<string>()
+    for (let i = 0; i < call.input.updates.length; i += 1) {
+      const item = call.input.updates[i] as Record<string, unknown> | null | undefined
+      const elementId = item && typeof item === 'object' ? item.elementId : undefined
+      if (typeof elementId === 'string' && elementId.trim() !== '') {
+        if (seen.has(elementId)) {
+          return {
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'invalid_params',
+            path: `/updates/${i}/elementId`,
+            message: `elementId '${elementId}' 重复`,
+          }
+        }
+        seen.add(elementId)
+      }
+    }
+  } else if (call.toolName === 'delete_elements' && Array.isArray(call.input.elementIds)) {
+    const seen = new Set<string>()
+    for (let i = 0; i < call.input.elementIds.length; i += 1) {
+      const id = call.input.elementIds[i]
+      if (typeof id === 'string' && id.trim() !== '') {
+        if (seen.has(id)) {
+          return {
+            ok: false,
+            toolName: call.toolName,
+            callId: call.callId,
+            code: 'invalid_params',
+            path: `/elementIds/${i}`,
+            message: `元素 ID '${id}' 重复`,
+          }
+        }
+        seen.add(id)
+      }
+    }
+  }
+  return null
+}
+
+/** 将 remaining 试算报错的 JSON Pointer 下标映射回原始完整调用中的位置。 */
+function remapRemainingErrorPath(
+  originalCall: ToolCall,
+  remainingCall: ToolCall,
+  error: ToolExecutionFailure,
+): ToolExecutionFailure {
+  if (error.path === undefined) return error
+  const match = /^\/(elements|updates|elementIds)\/(\d+)(.*)$/.exec(error.path)
+  if (match === null) return error
+  const key = match[1]!
+  const remIndex = Number(match[2])
+  const suffix = match[3] ?? ''
+  const origList = originalCall.input[key]
+  const remList = remainingCall.input[key]
+  if (!Array.isArray(origList) || !Array.isArray(remList) || remIndex >= remList.length) {
+    return error
+  }
+  const indexMap: number[] = []
+  let origCursor = 0
+  for (const remItem of remList) {
+    while (origCursor < origList.length && origList[origCursor] !== remItem) {
+      origCursor += 1
+    }
+    if (origCursor >= origList.length) return error
+    indexMap.push(origCursor)
+    origCursor += 1
+  }
+  const mappedIndex = indexMap[remIndex]
+  if (mappedIndex === undefined || mappedIndex === remIndex) return error
+  return { ...error, path: `/${key}/${mappedIndex}${suffix}` }
+}
+
+function findLatestNonSteerUser(events: readonly AgentSessionEvent[]) {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.kind === 'user' && event.isSteer !== true) return event
+  }
+  return undefined
+}
+
+function resolveWriteModeConflict(
+  events: readonly AgentSessionEvent[],
+  currentWriteMode: CanvasWriteMode | undefined,
+): string | null {
+  if (currentWriteMode !== 'ask') return null
+  let instructionStart = -1
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]!
+    if (event.kind === 'user' && event.isSteer !== true) {
+      instructionStart = index
+      break
+    }
+  }
+  if (instructionStart < 0) return null
+  const instructionUser = events[instructionStart]!
+  if (instructionUser.kind === 'user' && instructionUser.writeMode === 'edit') {
+    return '原指令在「Agent 编辑」模式下发起，当前处于「Ask 只读」模式；请先切换为「Agent 编辑」后再点重试。'
+  }
+  for (let index = instructionStart + 1; index < events.length; index += 1) {
+    const event = events[index]!
+    if (event.kind === 'tool-call' && !isReadOnlyToolName(event.call.toolName)) {
+      return '原指令包含画布编辑操作，当前处于「Ask 只读」模式；请先切换为「Agent 编辑」后再点重试。'
+    }
+  }
+  return null
+}
+
+function mergeRemoteAndLocalEvents(
+  remoteEvents: readonly AgentSessionEvent[],
+  localEvents: readonly AgentSessionEvent[],
+): AgentSessionEvent[] {
+  const seen = new Set<string>()
+  const merged: AgentSessionEvent[] = []
+  for (const event of remoteEvents) {
+    if (seen.has(event.id)) continue
+    seen.add(event.id)
+    merged.push(event)
+  }
+  for (const event of localEvents) {
+    if (seen.has(event.id)) continue
+    seen.add(event.id)
+    merged.push(event)
+  }
+  return trimSessionEventsToLimit(merged)
+}
 
 function summarizeInput(input: Readonly<Record<string, unknown>>): string {
   const json = JSON.stringify(input) ?? '{}'
@@ -91,6 +297,7 @@ function nextViewId(prefix: string): string {
 
 export interface UseAgentHarnessOptions {
   readonly imageMode?: 'native' | 'local'
+  readonly writeMode?: CanvasWriteMode
 }
 
 export interface CompletedTurnInfo {
@@ -104,10 +311,14 @@ export interface UseAgentHarnessResult {
   readonly episodes: readonly string[]
   readonly episodePrompts: Readonly<Record<string, string>>
   readonly episodeModels: Readonly<Record<string, string>>
+  /** 同一用户指令及其重试尝试关联的全部 episode 列表，供按指令整组撤回使用 */
+  readonly instructionEpisodes?: Readonly<Record<string, readonly string[]>>
   readonly busy: boolean
   readonly preparing?: boolean
   /** 当前正在执行中的轮次 ID（由 turn-started 写入、轮次结束时清空；重试轮不追加 user 消息时据此精确识别活跃轮） */
   readonly activeTurnId?: string | null
+  /** 当前正在执行中的 episode ID（供画布切换确认弹窗统计与定向撤回使用） */
+  readonly activeEpisode?: string | null
   /** 最近一次正常结束的 turn 与对应 episode（用于触发原地改动回执） */
   readonly lastCompletedTurn?: CompletedTurnInfo | null
   readonly send: (
@@ -124,6 +335,8 @@ export interface UseAgentHarnessResult {
   readonly lastStopReason: HarnessStopReason | null
   readonly retry: () => Promise<void>
   readonly stop: () => void
+  /** 在画布切换或重置 store 前同步中止当前轮次并补录已提交事务到会话日志 */
+  readonly detachForSwitch?: (reason?: string) => void
   readonly canRetry: boolean
   /** 本轮被用户停止等需要提示一次的状态;下一次发送/重试时清除 */
   readonly notice: string | null
@@ -132,7 +345,7 @@ export interface UseAgentHarnessResult {
   readonly pendingApproval: PendingToolApproval | null
   readonly approvePendingTool: () => void
   readonly rejectPendingTool: (reason?: string) => void
-  /** 流式工具参数到达期间的乐观虚影列表（只读，不写入 CanvasStore） */
+  /** 流式工具参数到达期间的乐观预览列表（只读，不写入 CanvasStore） */
   readonly streamingGhosts: readonly StreamingGhostElement[]
   /** 另一个标签页持有当前画布的 Agent 写入锁 */
   readonly locked: boolean
@@ -143,16 +356,19 @@ export function useAgentHarness(
   canvasId?: string,
   optionsOrImageMode: 'native' | 'local' | UseAgentHarnessOptions = {},
 ): UseAgentHarnessResult {
+  const targetCanvasId = canvasId ?? 'default'
   const imageMode: 'native' | 'local' =
     typeof optionsOrImageMode === 'string'
       ? optionsOrImageMode
       : (optionsOrImageMode.imageMode ?? 'native')
+  const explicitWriteMode: CanvasWriteMode | undefined =
+    typeof optionsOrImageMode === 'string' ? undefined : optionsOrImageMode.writeMode
 
   // owner 存在 sessionStorage:StrictMode 两次初始化/刷新后仍是同一标签页身份,
   // 因此同步 tryAcquire 不会锁定当前标签页。
   const [lockState] = useState(() => {
     const lock = new CanvasAgentLock(
-      canvasId ?? 'default',
+      targetCanvasId,
       window.localStorage,
       Date.now,
       undefined,
@@ -162,11 +378,30 @@ export function useAgentHarness(
   })
   const lock = lockState.lock
   const [locked, setLocked] = useState(!lockState.owned)
-  const [session] = useState(() => {
-    const restored = new AgentSession(canvasId ?? 'default')
+  const [session, setSession] = useState(() => {
+    const restored = new AgentSession(targetCanvasId)
     if (lockState.owned) restored.recoverInterruptedTurns()
     return restored
   })
+  const sessionRef = useRef(session)
+  const wasLockOwnedRef = useRef(lockState.owned)
+  const remoteHydrationDoneRef = useRef(
+    import.meta.env.MODE === 'test' || session.events().length > 0,
+  )
+  const busyRef = useRef(false)
+  const activeRunIdRef = useRef(0)
+  const writeModeRef = useRef<CanvasWriteMode | undefined>(explicitWriteMode)
+  const initialLastUser = findLatestNonSteerUser(session.events())
+  const lastInstructionTurnIdRef = useRef<string | null>(initialLastUser?.turnId ?? null)
+  const lastInstructionPromptRef = useRef<string | null>(initialLastUser?.text ?? null)
+
+  useLayoutEffect(() => {
+    sessionRef.current = session
+  }, [session])
+
+  useLayoutEffect(() => {
+    writeModeRef.current = explicitWriteMode
+  }, [explicitWriteMode])
   const [initialView] = useState(() => deriveSessionView(session.events()))
   const [diagnostics, setDiagnostics] = useState(() => deriveSessionDiagnostics(session.events()))
   useEffect(
@@ -192,36 +427,84 @@ export function useAgentHarness(
   const [episodeModels, setEpisodeModels] = useState<Readonly<Record<string, string>>>(
     initialView.episodeModels,
   )
-  const [remoteRestored, setRemoteRestored] = useState(false)
+  const [instructionEpisodes, setInstructionEpisodes] = useState<
+    Readonly<Record<string, readonly string[]>>
+  >(initialView.instructionEpisodes)
+  const [remoteRestoredVersion, setRemoteRestoredVersion] = useState(0)
+
+  const syncViewFromSession = useCallback((target: AgentSession) => {
+    const restoredView = deriveSessionView(target.events())
+    setEntries(restoredView.entries)
+    setRecords(restoredView.records)
+    setEpisodes(restoredView.episodes)
+    setEpisodePrompts(restoredView.episodePrompts)
+    setEpisodeModels(restoredView.episodeModels)
+    setInstructionEpisodes(restoredView.instructionEpisodes)
+    setDiagnostics(deriveSessionDiagnostics(target.events()))
+  }, [])
+
+  const reloadSessionFromStorage = useCallback(
+    (recoverInterrupted: boolean) => {
+      if (busyRef.current) return
+      const fresh = new AgentSession(targetCanvasId)
+      if (recoverInterrupted) fresh.recoverInterruptedTurns()
+      sessionRef.current = fresh
+      setSession(fresh)
+      syncViewFromSession(fresh)
+      const latestUser = findLatestNonSteerUser(fresh.events())
+      lastInstructionTurnIdRef.current = latestUser?.turnId ?? null
+      lastInstructionPromptRef.current = latestUser?.text ?? null
+    },
+    [syncViewFromSession, targetCanvasId],
+  )
 
   useEffect(() => {
     if (import.meta.env.MODE === 'test') return
-    const targetCanvasId = canvasId ?? 'default'
     session.setPersistenceHooks({
       onFlush: (id, events) => {
+        // 首次远端水合尚未返回时暂不推写，防止空白本地会话覆盖服务端既有历史。
+        if (!remoteHydrationDoneRef.current) return
         void syncRemoteAgentEvents(id, events)
       },
       onClear: (id) => {
+        remoteHydrationDoneRef.current = true
         void clearRemoteAgentEvents(id)
       },
     })
 
     let cancelled = false
     if (session.events().length > 0) {
+      remoteHydrationDoneRef.current = true
       void syncRemoteAgentEvents(targetCanvasId, session.events())
-    } else {
+    } else if (!remoteHydrationDoneRef.current) {
       void fetchRemoteAgentEvents(targetCanvasId).then((remoteEvents) => {
-        if (cancelled || remoteEvents === null || remoteEvents.length === 0) return
-        if (!session.hydrateRemoteEvents(remoteEvents)) return
-        if (lock.snapshot().owned) session.recoverInterruptedTurns()
-        setRemoteRestored(true)
-        const restoredView = deriveSessionView(session.events())
-        setEntries(restoredView.entries)
-        setRecords(restoredView.records)
-        setEpisodes(restoredView.episodes)
-        setEpisodePrompts(restoredView.episodePrompts)
-        setEpisodeModels(restoredView.episodeModels)
-        setDiagnostics(deriveSessionDiagnostics(session.events()))
+        if (cancelled) return
+        remoteHydrationDoneRef.current = true
+        const currentSession = sessionRef.current
+        const localEvents = currentSession.events()
+        if (remoteEvents !== null && remoteEvents.length > 0) {
+          if (localEvents.length === 0) {
+            if (!currentSession.hydrateRemoteEvents(remoteEvents)) return
+            if (lock.snapshot().owned) currentSession.recoverInterruptedTurns()
+            setRemoteRestoredVersion((version) => version + 1)
+            syncViewFromSession(currentSession)
+            const latestUser = findLatestNonSteerUser(currentSession.events())
+            lastInstructionTurnIdRef.current = latestUser?.turnId ?? null
+            lastInstructionPromptRef.current = latestUser?.text ?? null
+            return
+          }
+          // 远端返回前用户已发出新消息：保留远端历史在前、拼接本地新增事件在后并双向同步。
+          const merged = mergeRemoteAndLocalEvents(remoteEvents, localEvents)
+          saveSessionEvents(targetCanvasId, merged, window.localStorage)
+          void syncRemoteAgentEvents(targetCanvasId, merged)
+          if (!busyRef.current) {
+            reloadSessionFromStorage(lock.snapshot().owned)
+          }
+          return
+        }
+        if (localEvents.length > 0) {
+          void syncRemoteAgentEvents(targetCanvasId, localEvents)
+        }
       })
     }
 
@@ -229,10 +512,11 @@ export function useAgentHarness(
       cancelled = true
       session.setPersistenceHooks(undefined)
     }
-  }, [canvasId, lock, session])
+  }, [lock, reloadSessionFromStorage, session, syncViewFromSession, targetCanvasId])
   const [busy, setBusy] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null)
+  const [activeEpisode, setActiveEpisode] = useState<string | null>(null)
   const [lastCompletedTurn, setLastCompletedTurn] = useState<CompletedTurnInfo | null>(null)
   const [canRetry, setCanRetry] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -241,7 +525,6 @@ export function useAgentHarness(
   const [pendingSteers, setPendingSteers] = useState<readonly string[]>([])
   const [lastStopReason, setLastStopReason] = useState<HarnessStopReason | null>(null)
 
-  const busyRef = useRef(false)
   const stopRequestedRef = useRef(false)
   const pendingDepsRef = useRef<AgentPanelDeps | null>(null)
   const streamIdRef = useRef<string | null>(null)
@@ -263,15 +546,31 @@ export function useAgentHarness(
   const recorderRef = useRef<SessionRecorder | null>(null)
   const buildHarnessInstance = useCallback(() => {
     const currentDeps = depsRef.current
+    const bridge = getAssemblyBridge(currentDeps)
+    const resolveEffectiveWriteMode = (): CanvasWriteMode | undefined =>
+      writeModeRef.current ?? getAssemblyBridge(depsRef.current)?.writeMode
     let replay: ReturnType<typeof retryOutputs> | undefined
+    let activeReplayEpisode = ''
     const drafts = new TurnDrafts()
     let decidedCall: string | undefined
     let selectedEdges: ReadonlyMap<string, string> = new Map()
     let selected: ReadonlyMap<string, string> = new Map()
     let missingOriginalSelection = false
+
+    bridge?.setRetryDraftIdsProvider(() => {
+      const liveBridge = getAssemblyBridge(depsRef.current)
+      const doc = liveBridge?.getDocument()
+      const reverted = computeRevertedEpisodesFromTransactions(liveBridge?.getTransactions())
+      return collectInstructionCreatedIds(sessionRef.current.events(), {
+        ...(doc === undefined ? {} : { document: doc }),
+        ...(reverted === undefined ? {} : { revertedEpisodes: reverted }),
+      })
+    })
+
     const recorder = new SessionRecorder(
       session,
       currentDeps.selectionLabels ? () => [...selected.keys()] : undefined,
+      resolveEffectiveWriteMode,
     )
     recorderRef.current = recorder
     const executeWithDeleteGuard = async (
@@ -305,10 +604,17 @@ export function useAgentHarness(
       }
       setLocked(false)
       const currentDeps = depsRef.current
+      activeReplayEpisode = episode
       const prior = replay?.(call)
+      let effectiveCall = call
+      let deferredMixedReplay: ReturnType<NonNullable<typeof replay>> | undefined
       if (prior) {
         if (!prior.commitItems) return prior.result
-        // 新旧项混排必须按原数组预检，否则删去历史项会掩盖重复标识并改变报错下标。
+        if (!prior.remaining) {
+          prior.commitItems()
+          return prior.result
+        }
+        // 混合批次：先检查原始批次内部的重复标识，再仅对未执行的 remaining 执行 dryRun 避免与画布自身坐标冲突。
         if (!currentDeps.dryRunTool) {
           return {
             ok: false,
@@ -318,45 +624,54 @@ export function useAgentHarness(
             message: '无法预检完整重试批次，请只提交尚未执行的项',
           }
         }
-        const dry = await currentDeps.dryRunTool(call, episode)
-        if (stopped() || !lock.snapshot().owned) return cancelled()
-        if (dry.kind === 'error') return dry.error
-        if (!prior.remaining) {
+        const duplicateIssue = findMixedBatchDuplicateError(call)
+        if (duplicateIssue !== null) return duplicateIssue
+        if (prior.remaining.toolName === 'delete_elements') {
+          effectiveCall = prior.remaining
+          deferredMixedReplay = prior
+        } else {
+          const dry = await currentDeps.dryRunTool(prior.remaining, episode)
+          if (stopped() || !lock.snapshot().owned) return cancelled()
+          if (dry.kind === 'error') {
+            return remapRemainingErrorPath(call, prior.remaining, dry.error)
+          }
+          const fresh = await drafts.execute(currentDeps, prior.remaining, episode, null, signal)
+          if (!fresh.ok) return fresh
           prior.commitItems()
-          return prior.result
-        }
-        const fresh = await drafts.execute(currentDeps, prior.remaining, episode, null, signal)
-        if (!fresh.ok) return fresh
-        prior.commitItems()
-        return {
-          ...fresh,
-          output: {
-            ...(typeof fresh.output === 'object' ? fresh.output : {}),
-            replayedIds: prior.result.affectedIds,
-            remaining: prior.remaining,
-          },
+          const mergedAffectedIds = [...new Set([...prior.replayedIds, ...fresh.affectedIds])]
+          return {
+            ...fresh,
+            affectedIds: mergedAffectedIds,
+            output: {
+              ...(typeof fresh.output === 'object' && fresh.output !== null ? fresh.output : {}),
+              replayedIds: prior.replayedIds,
+              remaining: prior.remaining,
+            },
+          }
         }
       }
       let plan: PlannedChanges | null = null
-      if (call.toolName === 'delete_elements') {
+      if (effectiveCall.toolName === 'delete_elements') {
         if (currentDeps.dryRunTool !== undefined) {
-          const dry = await currentDeps.dryRunTool(call, episode)
-          // await 期间用户可能已点击停止：绝不继续弹出孤立确认导致 busy 永久挂死
+          const dry = await currentDeps.dryRunTool(effectiveCall, episode)
+          // await 期间用户可能已点击停止：绝不继续弹出孤立确认导致 busy 永久挂起
           if (stopped()) return cancelled()
           if (dry.kind === 'error') {
-            return dry.error
+            return deferredMixedReplay?.remaining
+              ? remapRemainingErrorPath(call, deferredMixedReplay.remaining, dry.error)
+              : dry.error
           }
           plan = dry.plan
         } else if (
           missingOriginalSelection ||
           selected.size ||
           selectedEdges.size ||
-          shouldRequireDestructiveDeleteConfirm(call)
+          shouldRequireDestructiveDeleteConfirm(effectiveCall)
         ) {
-          const ids = extractDeleteTargetIds(call)
+          const ids = extractDeleteTargetIds(effectiveCall)
           plan = {
-            toolName: call.toolName,
-            callId: call.callId,
+            toolName: effectiveCall.toolName,
+            callId: effectiveCall.callId,
             creates: [],
             updates: [],
             deletes: ids.map((id) => ({
@@ -375,7 +690,7 @@ export function useAgentHarness(
         const protectedTargets = missingOriginalSelection || names.length > 0 || edges.length > 0
         if (
           plan !== null &&
-          (protectedTargets || drafts.requiresApproval(currentDeps, call, episode, plan))
+          (protectedTargets || drafts.requiresApproval(currentDeps, effectiveCall, episode, plan))
         ) {
           const approvalPlan = plan
           const targets = approvalPlan.deletes.map((item) => item.id)
@@ -396,7 +711,7 @@ export function useAgentHarness(
             signal?.addEventListener('abort', abort, { once: true })
             approvalResolverRef.current = settle
             setPendingApproval({
-              call,
+              call: effectiveCall,
               episode,
               plan: approvalPlan,
               reason: 'destructive-delete',
@@ -419,13 +734,13 @@ export function useAgentHarness(
                 : undefined,
             })
           })
-          if (protectedTargets) decidedCall = call.callId
+          if (protectedTargets) decidedCall = effectiveCall.callId
           approvalResolverRef.current = null
           setPendingApproval(null)
           if (stopped()) return cancelled()
           if (decision.approved && currentDeps.dryRunTool) {
             // 审批期间可能出现协作写入，不能将授权扩展到新出现的级联边。
-            const fresh = await currentDeps.dryRunTool(call, episode)
+            const fresh = await currentDeps.dryRunTool(effectiveCall, episode)
             if (fresh.kind === 'error') return fresh.error
             const ids = new Set(approvalPlan.deletes.map((item) => item.id))
             if (
@@ -437,8 +752,8 @@ export function useAgentHarness(
             ) {
               return {
                 ok: false,
-                toolName: call.toolName,
-                callId: call.callId,
+                toolName: effectiveCall.toolName,
+                callId: effectiveCall.callId,
                 code: 'execution_failed',
                 message:
                   '删除范围或画布状态已改变，未执行删除。请保留原件，重新核对选区和删除范围后再提交。',
@@ -448,8 +763,8 @@ export function useAgentHarness(
           if (!decision.approved) {
             return {
               ok: false,
-              toolName: call.toolName,
-              callId: call.callId,
+              toolName: effectiveCall.toolName,
+              callId: effectiveCall.callId,
               code: 'execution_failed',
               message:
                 decision === timeout
@@ -467,15 +782,31 @@ export function useAgentHarness(
         }
       }
       if (stopped()) return cancelled()
-      return drafts.execute(currentDeps, call, episode, plan, signal)
+      const executed = await drafts.execute(currentDeps, effectiveCall, episode, plan, signal)
+      if (deferredMixedReplay !== undefined && executed.ok) {
+        deferredMixedReplay.commitItems?.()
+        const mergedAffectedIds = [
+          ...new Set([...deferredMixedReplay.replayedIds, ...executed.affectedIds]),
+        ]
+        return {
+          ...executed,
+          affectedIds: mergedAffectedIds,
+          output: {
+            ...(typeof executed.output === 'object' && executed.output !== null
+              ? executed.output
+              : {}),
+            replayedIds: deferredMixedReplay.replayedIds,
+            ...(deferredMixedReplay.remaining === undefined
+              ? {}
+              : { remaining: deferredMixedReplay.remaining }),
+          },
+        }
+      }
+      return executed
     }
 
-    const lastUser = [...session.events()]
-      .reverse()
-      .find(
-        (event): event is Extract<typeof event, { readonly kind: 'user' }> =>
-          event.kind === 'user' && event.isSteer !== true,
-      )
+    const lastUser = findLatestNonSteerUser(session.events())
+    const effectiveWriteMode = resolveEffectiveWriteMode()
     return new AgentHarness({
       runtime: currentDeps.runtime,
       localPlan: currentDeps.localPlan,
@@ -483,6 +814,7 @@ export function useAgentHarness(
       editReceipt: currentDeps.editReceipt,
       approvalResolved: (callId) => decidedCall === callId,
       executeTool: executeWithDeleteGuard,
+      ...(effectiveWriteMode === undefined ? {} : { writeMode: effectiveWriteMode }),
       ...(lastUser === undefined
         ? {}
         : {
@@ -490,6 +822,7 @@ export function useAgentHarness(
               text: lastUser.text,
               mentionedIds: lastUser.mentionedIds,
               ...(lastUser.images === undefined ? {} : { images: lastUser.images }),
+              ...(lastUser.writeMode === undefined ? {} : { writeMode: lastUser.writeMode }),
             },
           }),
       ...(currentDeps.guardToolCall === undefined
@@ -515,7 +848,33 @@ export function useAgentHarness(
             if (event.kind !== 'turn-started') return
             decidedCall = undefined
             const previous = event.retry ? session.events() : undefined
-            replay = previous && retryOutputs(previous)
+            if (previous) {
+              const liveBridge = getAssemblyBridge(depsRef.current)
+              const doc = liveBridge?.getDocument()
+              const reverted = computeRevertedEpisodesFromTransactions(
+                liveBridge?.getTransactions(),
+              )
+              const survivingDrafts = collectInstructionCreatedIds(previous, {
+                ...(doc === undefined ? {} : { document: doc }),
+                ...(reverted === undefined ? {} : { revertedEpisodes: reverted }),
+              })
+              if (survivingDrafts.length > 0) drafts.seedDrafts(survivingDrafts)
+              replay = retryOutputs(previous, {
+                ...(doc === undefined ? {} : { document: doc }),
+                ...(reverted === undefined ? {} : { revertedEpisodes: reverted }),
+                onReplayedTempId: (tempId, realId) => {
+                  if (activeReplayEpisode !== '') {
+                    getAssemblyBridge(depsRef.current)?.bindReplayedTempId(
+                      activeReplayEpisode,
+                      tempId,
+                      realId,
+                    )
+                  }
+                },
+              })
+            } else {
+              replay = undefined
+            }
             const protection = previous && retrySelection(previous)
             missingOriginalSelection = protection?.missing === true
             selectedEdges = currentDeps.selectionEdges?.(protection?.ids) ?? new Map()
@@ -547,20 +906,25 @@ export function useAgentHarness(
     depsRef.current = deps
     harnessRef.current = buildHarnessInstance()
     setCanRetry(harnessRef.current.canRetry())
-  }, [deps, buildHarnessInstance, remoteRestored])
+  }, [deps, buildHarnessInstance, remoteRestoredVersion])
 
   // 在持久化钩子和锁释放前同步结束旧会话，防止快速切回时加载到悬空轮次。
   useLayoutEffect(() => {
     sessionActive.current = true
     return () => {
       sessionActive.current = false
+      activeRunIdRef.current += 1
       if (!busyRef.current) return
-      recorderRef.current?.detach()
+      const bridge = getAssemblyBridge(depsRef.current)
+      recorderRef.current?.detach('切换画布，生成已中断', {
+        storeTransactions: bridge?.getTransactions(),
+      })
       harnessRef.current?.stop()
+      busyRef.current = false
     }
   }, [session])
 
-  // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory。
+  // 组件卸载/切换画布时停止旧 turn,避免不可见会话继续写 memory；不销毁跨画布共享的 OCR worker。
   useEffect(() => {
     sessionActive.current = true
     if (cleanupTimerRef.current !== null) {
@@ -580,11 +944,21 @@ export function useAgentHarness(
         ghostParser.clear()
         setStreamingGhosts([])
         harnessRef.current?.stop()
-        void disposeSharedOcrProvider()
         cleanupTimerRef.current = null
       }, 0)
     }
   }, [session])
+
+  // 监听跨标签页 localStorage 变更：空闲时同步最新会话记录，避免接管后用旧内存覆盖其他标签页历史。
+  useEffect(() => {
+    const storageKey = agentSessionStorageKey(targetCanvasId)
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== storageKey || busyRef.current) return
+      reloadSessionFromStorage(false)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [reloadSessionFromStorage, targetCanvasId])
 
   const finalizeThinking = useCallback(() => {
     const id = thinkingIdRef.current
@@ -609,15 +983,29 @@ export function useAgentHarness(
   useEffect(() => {
     const refreshLock = () => {
       if (lock.snapshot().owned) {
-        if (!lock.renew()) setLocked(true)
+        wasLockOwnedRef.current = true
+        if (!lock.renew()) {
+          wasLockOwnedRef.current = false
+          setLocked(true)
+        }
         return
       }
       // 休眠后续租和审批到期可能同时触发，不把活跃轮次误当成崩溃遗留。
       approvalResolverRef.current?.({ approved: false, reason: '画布租约已失效，未执行删除' })
       if (lock.tryAcquire()) {
-        if (!busyRef.current) session.recoverInterruptedTurns()
+        const gainedOwnership = !wasLockOwnedRef.current
+        wasLockOwnedRef.current = true
+        if (!busyRef.current) {
+          if (gainedOwnership) {
+            // 接管租约前重新从 localStorage 加载最新会话，避免旧内存快照覆盖另一标签页写入的历史。
+            reloadSessionFromStorage(true)
+          } else {
+            sessionRef.current.recoverInterruptedTurns()
+          }
+        }
         setLocked(false)
       } else {
+        wasLockOwnedRef.current = false
         setLocked(true)
       }
     }
@@ -629,7 +1017,7 @@ export function useAgentHarness(
       window.clearInterval(timer)
       lock.release()
     }
-  }, [lock, session])
+  }, [lock, reloadSessionFromStorage])
 
   const syncStreamingGhosts = useCallback(() => {
     const flattened: StreamingGhostElement[] = []
@@ -662,9 +1050,18 @@ export function useAgentHarness(
       switch (event.kind) {
         case 'turn-started':
           setActiveTurnId(event.turnId)
+          setActiveEpisode(null)
           setLastCompletedTurn(null)
+          if (event.retry !== true) {
+            lastInstructionTurnIdRef.current = event.turnId
+            if (event.input.trim() !== '') {
+              lastInstructionPromptRef.current = event.input
+            }
+          }
           if (event.input.trim() !== '') {
             promptByTurnRef.current.set(event.turnId, event.input)
+          } else if (lastInstructionPromptRef.current !== null) {
+            promptByTurnRef.current.set(event.turnId, lastInstructionPromptRef.current)
           }
           // 重试沿用上一轮输入:视图里已有这条用户消息,不再追加(与 SessionRecorder 一致)
           if (event.retry === true) break
@@ -680,16 +1077,20 @@ export function useAgentHarness(
           ])
           break
         case 'episode-started': {
+          setActiveEpisode(event.episode)
           episodeByTurnRef.current.set(event.turnId, event.episode)
           setEpisodes((prev) => (prev.includes(event.episode) ? prev : [...prev, event.episode]))
-          const prompt = promptByTurnRef.current.get(event.turnId)
-          if (prompt !== undefined) {
+          const prompt =
+            promptByTurnRef.current.get(event.turnId) ?? lastInstructionPromptRef.current
+          if (prompt !== null && prompt !== undefined && prompt !== '') {
             setEpisodePrompts((prev) => ({ ...prev, [event.episode]: prompt }))
           }
           const model = modelByTurnRef.current.get(event.turnId)
           if (model !== undefined) {
             setEpisodeModels((prev) => ({ ...prev, [event.episode]: model }))
           }
+          // 同步更新同一指令的重试 episode 分组表，供按指令整组撤回使用。
+          setInstructionEpisodes(deriveSessionView(session.events()).instructionEpisodes)
           break
         }
         case 'thinking-delta':
@@ -818,6 +1219,7 @@ export function useAgentHarness(
           break
         case 'turn-failed':
           setActiveTurnId(null)
+          setActiveEpisode(null)
           clearAllStreamingGhosts()
           setEntries((prev) => [
             ...prev,
@@ -836,6 +1238,7 @@ export function useAgentHarness(
           break
         case 'turn-aborted':
           setActiveTurnId(null)
+          setActiveEpisode(null)
           clearAllStreamingGhosts()
           setRecords((prev) => closeRunningRecords(prev, '用户已停止,该工具调用的结果未完成'))
           setEntries((prev) => [
@@ -853,7 +1256,7 @@ export function useAgentHarness(
           setPendingSteers([])
           break
         case 'guard-triggered':
-          if (event.reason === 'loop_detected') {
+          if (event.reason === 'loop_detected' || event.reason === 'max_steps') {
             setEntries((prev) => [
               ...prev,
               {
@@ -861,6 +1264,7 @@ export function useAgentHarness(
                 id: nextViewId('error'),
                 turnId: event.turnId,
                 message: event.message,
+                appliedTransactions: appliedTransactions(session.events(), event.turnId),
                 retryable: true,
               },
             ])
@@ -922,6 +1326,7 @@ export function useAgentHarness(
           break
         case 'turn-finished': {
           setActiveTurnId(null)
+          setActiveEpisode(null)
           clearAllStreamingGhosts()
           if (event.stopReason === 'max_duration') {
             setEntries((prev) => [
@@ -943,6 +1348,7 @@ export function useAgentHarness(
           if (
             finishedEp !== undefined &&
             event.stopReason !== 'max_duration' &&
+            event.stopReason !== 'max_steps' &&
             event.stopReason !== 'loop_detected' &&
             event.stopReason !== 'error'
           ) {
@@ -968,6 +1374,7 @@ export function useAgentHarness(
 
   const consume = useCallback(
     async (stream: AsyncIterable<HarnessEvent>): Promise<void> => {
+      const runId = (activeRunIdRef.current += 1)
       stopRequestedRef.current = false
       busyRef.current = true
       setBusy(true)
@@ -975,13 +1382,20 @@ export function useAgentHarness(
       bufferRef.current = buffer
       try {
         for await (const event of stream) {
-          if (bufferRef.current !== buffer) break
+          if (
+            !sessionActive.current ||
+            activeRunIdRef.current !== runId ||
+            bufferRef.current !== buffer
+          ) {
+            break
+          }
           buffer.push(event)
           // 虚影回归按每次异步让出检查阶段快照，jsdom 没有真实绘制帧。
           if (import.meta.env.MODE === 'test' && event.kind === 'tool-call-args-delta')
             buffer.flush()
         }
       } catch (error) {
+        if (!sessionActive.current || activeRunIdRef.current !== runId) return
         buffer.flush()
         setEntries((prev) => [
           ...prev,
@@ -993,24 +1407,29 @@ export function useAgentHarness(
           },
         ])
       } finally {
-        buffer.flush()
-        bufferRef.current = null
-        clearAllStreamingGhosts()
-        finalizeThinking()
-        finalizeStream()
-        approvalResolverRef.current = null
-        setPendingApproval(null)
-        setPendingSteers([])
-        stopRequestedRef.current = false
-        busyRef.current = false
-        setBusy(false)
-        setActiveTurnId(null)
-        if (pendingDepsRef.current) {
-          depsRef.current = pendingDepsRef.current
-          pendingDepsRef.current = null
-          harnessRef.current = buildHarnessInstance()
+        if (activeRunIdRef.current === runId) {
+          buffer.flush()
+          bufferRef.current = null
+          clearAllStreamingGhosts()
+          finalizeThinking()
+          finalizeStream()
+          approvalResolverRef.current = null
+          stopRequestedRef.current = false
+          busyRef.current = false
+          if (sessionActive.current) {
+            setPendingApproval(null)
+            setPendingSteers([])
+            setBusy(false)
+            setActiveTurnId(null)
+            setActiveEpisode(null)
+            if (pendingDepsRef.current) {
+              depsRef.current = pendingDepsRef.current
+              pendingDepsRef.current = null
+              harnessRef.current = buildHarnessInstance()
+            }
+            setCanRetry(harnessRef.current?.canRetry() ?? false)
+          }
         }
-        setCanRetry(harnessRef.current?.canRetry() ?? false)
       }
     },
     [applyEvent, buildHarnessInstance, clearAllStreamingGhosts, finalizeStream, finalizeThinking],
@@ -1073,13 +1492,25 @@ export function useAgentHarness(
     const harness = harnessRef.current
     if (!sessionActive.current || harness === null || busyRef.current || preparingRef.current)
       return
+    const currentWriteMode = writeModeRef.current ?? getAssemblyBridge(depsRef.current)?.writeMode
+    const modeConflict = resolveWriteModeConflict(sessionRef.current.events(), currentWriteMode)
+    if (modeConflict !== null) {
+      setNotice(modeConflict)
+      return
+    }
     if (!lock.snapshot().owned && !lock.tryAcquire()) {
       setLocked(true)
       setNotice('另一个标签页正在使用当前画布,无法重试')
       return
     }
     setLocked(false)
-    const stream = harness.retry()
+    let stream: AsyncIterable<HarnessEvent> | null
+    try {
+      stream = harness.retry()
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error))
+      return
+    }
     if (stream === null) {
       setCanRetry(false)
       return
@@ -1087,6 +1518,49 @@ export function useAgentHarness(
     setNotice(null)
     await consume(stream)
   }, [consume, lock])
+
+  const detachForSwitch = useCallback(
+    (reason = '切换画布，生成已中断') => {
+      if (!busyRef.current && !preparingRef.current) {
+        sessionRef.current.flush()
+        return
+      }
+      activeRunIdRef.current += 1
+      stopRequestedRef.current = true
+      bufferRef.current?.cancel()
+      bufferRef.current = null
+      approvalResolverRef.current?.({ approved: false, reason })
+      approvalResolverRef.current = null
+      clearAllStreamingGhosts()
+      if (busyRef.current) {
+        const bridge = getAssemblyBridge(depsRef.current)
+        recorderRef.current?.detach(reason, {
+          storeTransactions: bridge?.getTransactions(),
+        })
+        harnessRef.current?.stop()
+        busyRef.current = false
+      }
+      sessionRef.current.flush()
+      if (sessionActive.current) {
+        const nextView = deriveSessionView(sessionRef.current.events())
+        setEntries(nextView.entries)
+        setRecords(nextView.records)
+        setEpisodes(nextView.episodes)
+        setEpisodePrompts(nextView.episodePrompts)
+        setEpisodeModels(nextView.episodeModels)
+        setInstructionEpisodes(nextView.instructionEpisodes)
+        setPendingApproval(null)
+        setPendingSteers([])
+        setBusy(false)
+        setActiveTurnId(null)
+        setActiveEpisode(null)
+        setLastCompletedTurn(null)
+        harnessRef.current = buildHarnessInstance()
+        setCanRetry(harnessRef.current.canRetry())
+      }
+    },
+    [buildHarnessInstance, clearAllStreamingGhosts],
+  )
 
   const steer = useCallback((raw: string): boolean => {
     const text = normalizeUserInput(raw)
@@ -1130,9 +1604,11 @@ export function useAgentHarness(
       episodes,
       episodePrompts,
       episodeModels,
+      instructionEpisodes,
       busy,
       preparing,
       activeTurnId,
+      activeEpisode,
       lastCompletedTurn,
       send,
       steer,
@@ -1140,6 +1616,7 @@ export function useAgentHarness(
       lastStopReason,
       retry,
       stop,
+      detachForSwitch,
       canRetry,
       notice,
       diagnostics,
@@ -1155,9 +1632,11 @@ export function useAgentHarness(
       episodes,
       episodePrompts,
       episodeModels,
+      instructionEpisodes,
       busy,
       preparing,
       activeTurnId,
+      activeEpisode,
       lastCompletedTurn,
       send,
       steer,
@@ -1165,6 +1644,7 @@ export function useAgentHarness(
       lastStopReason,
       retry,
       stop,
+      detachForSwitch,
       canRetry,
       notice,
       diagnostics,
