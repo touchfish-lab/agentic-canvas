@@ -1,6 +1,8 @@
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { App } from '../App'
+import * as canvasModule from '../../canvas'
 import { AGENT_SESSION_STORAGE_PREFIX, loadSessionEvents } from '../../agent/session/storage'
 import { WORKBENCH_PREFS_KEY } from '../modelConfigPreference'
 
@@ -352,5 +354,224 @@ describe('运行中切换画布保护、会话隔离与失败回执约束', () =
       key.startsWith(AGENT_SESSION_STORAGE_PREFIX),
     )
     expect(sessionKeys.length).toBeGreaterThanOrEqual(1)
+  })
+
+  it('第二轮尚未产生 episode 时触发切画布确认，不回退统计上一已完成轮次且不启用撤回', async () => {
+    setupRealProviderEnv()
+
+    let fetchCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      fetchCount += 1
+      if (fetchCount === 1) {
+        return sseToolCallResponse('call-turn1-ok', 'create_elements', {
+          elements: [
+            {
+              tempId: 'tmp-turn1',
+              kind: 'shape',
+              shapeKind: 'rectangle',
+              text: '首轮已定稿节点',
+              position: { x: 80, y: 80 },
+              size: { width: 150, height: 60 },
+            },
+          ],
+        })
+      }
+      if (fetchCount === 2) {
+        return sseTextResponse('首轮已完成')
+      }
+      // 第 2 轮请求挂起且尚未提交任何事务
+      await new Promise<void>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('Aborted', 'AbortError')),
+        )
+      })
+      return sseTextResponse('不会到达')
+    })
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('template-flow'))
+    const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
+    const initialCanvasId = sidebar
+      .querySelector('.recent-item.active')!
+      .getAttribute('data-canvas-id')!
+
+    fireEvent.click(within(sidebar).getByRole('button', { name: '新建画布' }))
+    await waitFor(() => {
+      expect(sidebar.querySelector('.recent-item.active')?.getAttribute('data-canvas-id')).not.toBe(
+        initialCanvasId,
+      )
+    })
+    const canvasAId = sidebar.querySelector('.recent-item.active')!.getAttribute('data-canvas-id')!
+
+    const launcher = within(screen.getByTestId('command-bar-launcher'))
+    fireEvent.change(launcher.getByLabelText('指令输入'), { target: { value: '首轮创建节点' } })
+    fireEvent.click(launcher.getByRole('button', { name: '发送' }))
+    await waitFor(() => {
+      expect(fetchCount).toBe(2)
+      expect(container.querySelectorAll('[data-element-id]').length).toBe(1)
+    })
+
+    // 发起第 2 轮（挂起，尚未提交任何画布改动）
+    const drawer = within(await screen.findByTestId('right-workbench'))
+    fireEvent.change(drawer.getByLabelText('指令输入'), { target: { value: '第二轮分析' } })
+    fireEvent.click(drawer.getByRole('button', { name: '发送' }))
+    await waitFor(() => {
+      expect(fetchCount).toBe(3)
+    })
+
+    // 点击切回首张画布：确认框只能显示当前轮次（0 事务），不能误把首轮的 1 个事务算进撤回范围
+    fireEvent.click(
+      sidebar.querySelector(`.recent-item[data-canvas-id="${initialCanvasId}"] .recent-name`)!,
+    )
+    const dialog = await screen.findByTestId('confirm-dialog-busy-canvas-switch')
+    expect(within(dialog).getByTestId('busy-switch-summary').textContent).toContain(
+      '尚未提交画布改动',
+    )
+    expect((within(dialog).getByTestId('busy-switch-revert') as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+
+    fireEvent.click(within(dialog).getByTestId('busy-switch-keep'))
+    await waitFor(() => {
+      expect(sidebar.querySelector('.recent-item.active')?.getAttribute('data-canvas-id')).toBe(
+        initialCanvasId,
+      )
+    })
+
+    // 切回画布 A：首轮节点完整保留
+    fireEvent.click(
+      sidebar.querySelector(`.recent-item[data-canvas-id="${canvasAId}"] .recent-name`)!,
+    )
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBe(1)
+    })
+  })
+
+  it('首轮改动已撤回后再重试挂起时，切画布确认弹窗只统计未撤回的活动事务并与撤回按钮一致', async () => {
+    setupRealProviderEnv()
+
+    let fetchCount = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
+      fetchCount += 1
+      if (fetchCount === 1) {
+        return sseToolCallResponse('call-reverted-1', 'create_elements', {
+          elements: [
+            {
+              tempId: 'tmp-rev-first',
+              kind: 'shape',
+              shapeKind: 'rectangle',
+              text: '将被撤回的节点',
+              position: { x: 80, y: 80 },
+              size: { width: 150, height: 60 },
+            },
+          ],
+        })
+      }
+      if (fetchCount === 2 || fetchCount === 3) {
+        return new Response(JSON.stringify({ error: { message: 'temporary 503' } }), {
+          status: 503,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      // 重试轮挂起且无新提交
+      await new Promise<void>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () =>
+          reject(new DOMException('Aborted', 'AbortError')),
+        )
+      })
+      return sseTextResponse('不会到达')
+    })
+
+    const { container } = render(<App autoSyncProviderSettings={false} />)
+    fireEvent.click(screen.getByTestId('template-flow'))
+    const sidebar = screen.getByRole('complementary', { name: '工作区导航' })
+    const initialCanvasId = sidebar
+      .querySelector('.recent-item.active')!
+      .getAttribute('data-canvas-id')!
+
+    fireEvent.click(within(sidebar).getByRole('button', { name: '新建画布' }))
+    await waitFor(() => {
+      expect(sidebar.querySelector('.recent-item.active')?.getAttribute('data-canvas-id')).not.toBe(
+        initialCanvasId,
+      )
+    })
+
+    const launcher = within(screen.getByTestId('command-bar-launcher'))
+    fireEvent.change(launcher.getByLabelText('指令输入'), { target: { value: '首轮创建后失败' } })
+    fireEvent.click(launcher.getByRole('button', { name: '发送' }))
+
+    const retryBtn = await screen.findByTestId('error-retry')
+    expect(container.querySelectorAll('[data-element-id]').length).toBe(1)
+
+    // 先手动撤销首轮新建的节点
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }))
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-element-id]').length).toBe(0)
+    })
+
+    // 点击重试（重试轮进入挂起，尚未提交新事务），然后触发切画布确认弹窗
+    fireEvent.click(retryBtn)
+    await waitFor(() => {
+      expect(fetchCount).toBe(4)
+    })
+
+    fireEvent.click(
+      sidebar.querySelector(`.recent-item[data-canvas-id="${initialCanvasId}"] .recent-name`)!,
+    )
+    const dialog = await screen.findByTestId('confirm-dialog-busy-canvas-switch')
+    // 已撤回的首轮事务不能再被统计为「已应用 1 个事务」，文案与禁用的撤回按钮保持一致
+    expect(within(dialog).getByTestId('busy-switch-summary').textContent).toContain(
+      '尚未提交画布改动',
+    )
+    expect((within(dialog).getByTestId('busy-switch-revert') as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+    fireEvent.click(within(dialog).getByTestId('busy-switch-keep'))
+  })
+
+  it('StrictMode 下挂载与多次切换权限/思考强度不会在单例 store 上泄漏订阅监听器', async () => {
+    let activeSubscribers = 0
+    const realCreateCanvasStore = canvasModule.createCanvasStore
+    vi.spyOn(canvasModule, 'createCanvasStore').mockImplementation((...args) => {
+      const store = realCreateCanvasStore(...args)
+      const origSubscribe = store.subscribe.bind(store)
+      store.subscribe = (listener) => {
+        activeSubscribers += 1
+        const unsub = origSubscribe(listener)
+        let done = false
+        return () => {
+          if (done) return
+          done = true
+          activeSubscribers -= 1
+          unsub()
+        }
+      }
+      return store
+    })
+
+    const rendered = render(
+      <StrictMode>
+        <App autoSyncProviderSettings={false} />
+      </StrictMode>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByTestId('command-bar-launcher')).toBeTruthy()
+    })
+    const baselineSubscribers = activeSubscribers
+
+    // 在 StrictMode 下连续 4 次切换 writeMode（触发 createSessionAssembly 重建）
+    for (const nextMode of ['ask', 'edit', 'ask', 'edit'] as const) {
+      const bar = within(screen.getByTestId('command-bar-launcher'))
+      fireEvent.click(bar.getByTestId('canvas-write-mode-trigger'))
+      fireEvent.click(await screen.findByTestId(`canvas-write-mode-${nextMode}`))
+    }
+
+    await waitFor(() => {
+      expect(activeSubscribers).toBe(baselineSubscribers)
+    })
+
+    rendered.unmount()
+    expect(activeSubscribers).toBe(0)
   })
 })

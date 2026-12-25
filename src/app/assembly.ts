@@ -72,6 +72,8 @@ export interface AppAssemblyOptions {
   readonly writeMode?: CanvasWriteMode
   /** Mock 演示模式下启用工具参数分段吐出以呈现流式生长虚影 */
   readonly streamToolArgs?: MockToolArgsStreamOptions
+  /** 延迟挂载 store.subscribe，供 React 组件在 effect 中成对调用 attach/dispose 以避免 StrictMode 泄漏 */
+  readonly deferStoreSubscription?: boolean
 }
 
 function resolveDefaultSearchMode(explicit?: SearchMode): SearchMode {
@@ -87,6 +89,7 @@ export function createAppAssembly(
   options: AppAssemblyOptions = {},
 ): {
   readonly panelDeps: AgentPanelDeps
+  readonly attach: () => void
   readonly dispose: () => void
 } {
   const effectiveWriteMode: CanvasWriteMode = parseCanvasWriteMode(
@@ -97,12 +100,20 @@ export function createAppAssembly(
   let resetGeneration = 0
   let instructionBaseline: CanvasDocument | undefined
   let retryDraftIdsProvider: (() => readonly string[]) | undefined
-  const unsubscribeReset = store.subscribe((_, event) => {
-    if (event.type === 'reset') {
-      resetGeneration += 1
-      instructionBaseline = undefined
-    }
-  })
+  let unsubscribeReset: (() => void) | null = null
+  const attach = (): void => {
+    disposed = false
+    if (unsubscribeReset !== null) return
+    unsubscribeReset = store.subscribe((_, event) => {
+      if (event.type === 'reset') {
+        resetGeneration += 1
+        instructionBaseline = undefined
+      }
+    })
+  }
+  if (options.deferStoreSubscription !== true) {
+    attach()
+  }
 
   type EditTurn = {
     flow?: ReturnType<typeof providerFlow>
@@ -398,7 +409,8 @@ export function createAppAssembly(
   const dispose = (): void => {
     if (disposed) return
     disposed = true
-    unsubscribeReset()
+    unsubscribeReset?.()
+    unsubscribeReset = null
     turns.clear()
     episodes.clear()
     episodeAnchors.clear()
@@ -530,6 +542,7 @@ export function createAppAssembly(
 
   return {
     panelDeps,
+    attach,
     dispose,
   }
 }

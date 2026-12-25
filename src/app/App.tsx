@@ -58,7 +58,11 @@ import {
   registerModalLayer,
   syncModalLayerInert,
 } from '../canvas/interactions/modalGuard'
-import { type AttributionKind, deriveElementAttributions } from '../canvas/attribution'
+import {
+  type AttributionKind,
+  deriveElementAttributions,
+  resolveActiveTransactions,
+} from '../canvas/attribution'
 import {
   affectedIdsForAuditEntry,
   elementIdsForActor,
@@ -455,28 +459,10 @@ function ActiveHarnessProvider({
   readonly activeSessionBusyOrPreparingRef: { current: boolean }
   readonly children: ReactNode
 }) {
-  const [assemblyEntry, setAssemblyEntry] = useState(() => ({
-    factory: createAssembly,
-    assembly: createAssembly(),
-  }))
-  const activeEntry =
-    assemblyEntry.factory === createAssembly
-      ? assemblyEntry
-      : { factory: createAssembly, assembly: createAssembly() }
-  if (activeEntry !== assemblyEntry) {
-    setAssemblyEntry(activeEntry)
-  }
+  // createAssembly 使用 deferStoreSubscription=true，构造阶段无副作用，仅在下方 effect 挂载监听。
+  const currentAssembly = useMemo(() => createAssembly(), [createAssembly])
 
-  const createAssemblyRef = useRef(createAssembly)
-  useLayoutEffect(() => {
-    createAssemblyRef.current = createAssembly
-  }, [createAssembly])
-
-  const liveAssemblyRef = useRef(activeEntry.assembly)
-  const retiredDisposersRef = useRef<Array<() => void>>([])
-  const unmountedRef = useRef(false)
-
-  const rawHarness = useAgentHarness(activeEntry.assembly.panelDeps, canvasId, {
+  const rawHarness = useAgentHarness(currentAssembly.panelDeps, canvasId, {
     imageMode,
     writeMode,
   })
@@ -488,38 +474,46 @@ function ActiveHarnessProvider({
     }
   }, [activeSessionBusyOrPreparingRef, rawHarness.busy, rawHarness.preparing])
 
+  const retiredDisposersRef = useRef<Array<() => void>>([])
+  const busyRef = useRef(rawHarness.busy)
+  useLayoutEffect(() => {
+    busyRef.current = rawHarness.busy
+  }, [rawHarness.busy])
+
+  // 仅对已提交挂载的装配实例挂载 store.subscribe，并在替换或卸载时成对清理，StrictMode 双调零泄漏。
   useEffect(() => {
-    if (liveAssemblyRef.current !== activeEntry.assembly) {
-      retiredDisposersRef.current.push(liveAssemblyRef.current.dispose)
-      liveAssemblyRef.current = activeEntry.assembly
+    const retired = retiredDisposersRef.current
+    currentAssembly.attach()
+    return () => {
+      if (busyRef.current) {
+        retired.push(currentAssembly.dispose)
+      } else {
+        currentAssembly.dispose()
+      }
     }
+  }, [currentAssembly])
+
+  useEffect(() => {
     if (!rawHarness.busy && retiredDisposersRef.current.length > 0) {
       const disposers = retiredDisposersRef.current.splice(0)
       for (const dispose of disposers) dispose()
     }
-  }, [activeEntry.assembly, rawHarness.busy])
+  }, [rawHarness.busy])
 
   useEffect(() => {
-    if (unmountedRef.current) {
-      unmountedRef.current = false
-      const factory = createAssemblyRef.current
-      setAssemblyEntry({ factory, assembly: factory() })
-    }
-    const retiredDisposers = retiredDisposersRef.current
+    const retired = retiredDisposersRef.current
     return () => {
-      unmountedRef.current = true
-      const disposers = retiredDisposers.splice(0)
+      const disposers = retired.splice(0)
       for (const dispose of disposers) dispose()
-      liveAssemblyRef.current.dispose()
     }
   }, [])
 
   const contextValue = useMemo<ActiveHarnessContextValue>(
     () => ({
       harness: rawHarness,
-      basePanelDeps: activeEntry.assembly.panelDeps,
+      basePanelDeps: currentAssembly.panelDeps,
     }),
-    [rawHarness, activeEntry.assembly.panelDeps],
+    [rawHarness, currentAssembly.panelDeps],
   )
 
   // 让输入更新只通知编辑器，避免每次按键都重绘整个画布。
@@ -841,6 +835,7 @@ function createPanelAssemblyFor(
   return createPanelAssembly(store, {
     searcher,
     writeMode,
+    deferStoreSubscription: true,
     ...(useReal && runtime.runtimeProvider !== undefined
       ? { runtimeProvider: runtime.runtimeProvider }
       : {}),
@@ -2922,6 +2917,8 @@ function WorkspaceShell({
   const [pendingBusySwitch, setPendingBusySwitch] = useState<{
     readonly label: string
     readonly run: () => void
+    readonly turnId: string | null
+    readonly episode: string | null
   } | null>(null)
   const [workbenchToast, setWorkbenchToast] = useState<{
     readonly text: string
@@ -4853,12 +4850,17 @@ function WorkspaceShell({
   const guardCanvasSwitch = useCallback(
     (label: string, run: () => void) => {
       if (harness.busy) {
-        setPendingBusySwitch({ label, run })
+        setPendingBusySwitch({
+          label,
+          run,
+          turnId: harness.activeTurnId ?? null,
+          episode: harness.activeEpisode ?? null,
+        })
         return
       }
       run()
     },
-    [harness.busy],
+    [harness.activeEpisode, harness.activeTurnId, harness.busy],
   )
 
   const guardedImportCanvasFile = useCallback(
@@ -4872,25 +4874,40 @@ function WorkspaceShell({
 
   const busySwitchEpisodes = useMemo<readonly string[]>(() => {
     if (pendingBusySwitch === null) return []
-    const ep =
-      harness.activeEpisode ??
-      harness.lastCompletedTurn?.episode ??
-      harness.episodes[harness.episodes.length - 1]
+    let ep: string | undefined
+    if (
+      harness.activeEpisode !== null &&
+      harness.activeEpisode !== undefined &&
+      (pendingBusySwitch.turnId === null || harness.activeTurnId === pendingBusySwitch.turnId)
+    ) {
+      ep = harness.activeEpisode
+    } else if (pendingBusySwitch.episode !== null) {
+      ep = pendingBusySwitch.episode
+    } else if (
+      pendingBusySwitch.turnId !== null &&
+      harness.lastCompletedTurn?.turnId === pendingBusySwitch.turnId
+    ) {
+      ep = harness.lastCompletedTurn.episode
+    } else if (pendingBusySwitch.turnId !== null) {
+      ep = harness.records.find((record) => record.turnId === pendingBusySwitch.turnId)?.episode
+    }
     if (ep === undefined) return []
     return harness.instructionEpisodes?.[ep] ?? [ep]
   }, [
     harness.activeEpisode,
-    harness.episodes,
+    harness.activeTurnId,
     harness.instructionEpisodes,
     harness.lastCompletedTurn,
+    harness.records,
     pendingBusySwitch,
   ])
 
   const busySwitchCommittedTxCount = useMemo(() => {
     if (busySwitchEpisodes.length === 0) return 0
     const epSet = new Set(busySwitchEpisodes)
-    return snapshot.transactions.filter((tx) => tx.episode !== undefined && epSet.has(tx.episode))
-      .length
+    return resolveActiveTransactions(snapshot.transactions).filter(
+      (tx) => tx.episode !== undefined && epSet.has(tx.episode),
+    ).length
   }, [busySwitchEpisodes, snapshot.transactions])
 
   const busySwitchRevertPreview = useMemo(

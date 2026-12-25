@@ -480,3 +480,51 @@ it('重试轮通过 initialDraftIds 恢复前次已建草稿，在受限 Mention
   expect(unrelatedRes.ok).toBe(false)
   dispose()
 })
+
+it('deferStoreSubscription 不在构造阶段订阅 store，attach/dispose 成对增减监听且 StrictMode 重挂不泄漏', async () => {
+  const store = createCanvasStore()
+  let activeListeners = 0
+  const rawSubscribe = store.subscribe.bind(store)
+  store.subscribe = (listener) => {
+    activeListeners += 1
+    const unsub = rawSubscribe(listener)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      activeListeners -= 1
+      unsub()
+    }
+  }
+
+  // 构造阶段零监听（模拟 StrictMode 丢弃的首次构造）
+  const discarded = createAppAssembly(store, { deferStoreSubscription: true })
+  expect(activeListeners).toBe(0)
+  expect(discarded.panelDeps).toBeDefined()
+
+  const live = createAppAssembly(store, { deferStoreSubscription: true })
+  expect(activeListeners).toBe(0)
+
+  // attach 幂等：重复调用仅挂载 1 个监听
+  live.attach()
+  live.attach()
+  expect(activeListeners).toBe(1)
+
+  // StrictMode 模拟卸载 + 重挂：dispose 清零，再次 attach 恢复且仅 1 个监听
+  live.dispose()
+  expect(activeListeners).toBe(0)
+  live.attach()
+  expect(activeListeners).toBe(1)
+
+  // 重挂后 reset 代际守卫依然生效
+  for (const plugin of live.panelDeps.plugins ?? []) {
+    plugin.onEvent?.({ kind: 'turn-started', turnId: 'strict-turn', input: '新建节点' })
+    plugin.onEvent?.({ kind: 'episode-started', turnId: 'strict-turn', episode: 'ep-strict' })
+  }
+  store.reset()
+  const blocked = await live.panelDeps.executeTool(call, 'ep-strict')
+  expect(blocked.ok).toBe(false)
+
+  live.dispose()
+  expect(activeListeners).toBe(0)
+})
