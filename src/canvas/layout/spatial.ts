@@ -240,27 +240,7 @@ export function segmentCrossesShape(a: Point, b: Point, n: Obstacle): boolean {
   return true
 }
 
-/** 包围盒与图形精确重叠判定：菱形和椭圆按可分离的轴向最近距离判定。 */
-function boxOverlapsShape(box: Box, n: Obstacle, gap = 0): boolean {
-  if (!overlaps(box, n, gap)) return false
-  const hw = n.size.width / 2
-  const hh = n.size.height / 2
-  if (hw <= 0 || hh <= 0) return false
-  const cx = n.position.x + hw
-  const cy = n.position.y + hh
-  const minDx = Math.max(0, box.position.x - gap - cx, cx - (right(box) + gap))
-  const minDy = Math.max(0, box.position.y - gap - cy, cy - (bottom(box) + gap))
-
-  if (isShapeKind(n, 'diamond')) {
-    return minDx / hw + minDy / hh < 1
-  }
-  if (isShapeKind(n, 'circle')) {
-    return (minDx / hw) ** 2 + (minDy / hh) ** 2 < 1
-  }
-  return true
-}
-
-/** 允许连线进出所属容器和端点，标签仍需避开端点正文。 */
+/** 允许连线进出所属容器和端点，标签仍需避开端点与卡片完整包围盒。 */
 export function connectorHitsCard(
   card: CanvasElement,
   from: CanvasElement,
@@ -270,7 +250,7 @@ export function connectorHitsCard(
 ) {
   const endpoint = card === from || card === to
   if (!endpoint && (encloses(card, from) || encloses(card, to))) return false
-  if (labelBox && boxOverlapsShape(labelBox, card)) return true
+  if (labelBox && overlaps(labelBox, card)) return true
   return (
     !endpoint &&
     points.some((point, i) => i > 0 && segmentCrossesShape(points[i - 1]!, point, card))
@@ -814,8 +794,7 @@ function placeLabels(
         ? path[(path.length - 1) / 2]!
         : polylineMidpoint(path)
     const free = (box: Box) =>
-      !obstacles.some((n) => boxOverlapsShape(box, n, 2)) &&
-      !reserved.some((n) => overlaps(box, n, 4))
+      !obstacles.some((n) => overlaps(box, n, 2)) && !reserved.some((n) => overlaps(box, n, 4))
     // 后画的线与透明热区会盖住先画的标签，优先避开它们。没有位置时优先保住文字和节点净空。
     const crossed = (box: Box, start = 0) => {
       for (let j = start; j < lines.length; j++) {
@@ -902,7 +881,7 @@ function computeRoute(edge: ConnectorElement, map: ElementMap) {
     const { x, y, width, height } = connectorLabelBox({ x: 0, y: 0 }, edge.text)
     const fits = (p: Point) => {
       const label = { position: { x: p.x + x, y: p.y + y }, size: { width, height } }
-      return !nodes.some((n) => boxOverlapsShape(label, n, 2))
+      return !nodes.some((n) => overlaps(label, n, 2))
     }
     return nearestLabelPoint(path, mid, width, fits) !== undefined
   }
