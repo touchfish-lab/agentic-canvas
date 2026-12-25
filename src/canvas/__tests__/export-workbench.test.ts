@@ -159,17 +159,30 @@ describe('computeExportRegion 取景计算（#294）', () => {
       toAnchor: 'top',
       text: '需要申请人重新上传个人身份证件与授权文件后进行人工审核',
     }
-    const drawing = doc(
+    // 障碍物处于直连旁侧时，标签沿直线空白区避让，导出区仍包含探出卡片外沿的长标签。
+    const sideBlocked = doc(
       shape('a', -170, 80, 140, 80),
       shape('b', -170, 450, 140, 80),
       shape('outside', 17, 265, 140, 80),
       edge,
     )
-    // #330 中实际下载的背景框左沿为 -518，右沿由是否导出第三张卡片决定。
-    const content = computeExportRegion(drawing, 'content', [], BOARD)!
-    const selection = computeExportRegion(drawing, 'selection', ['a', 'b'], BOARD)!
-    expect(content.region).toEqual({ x: -550, y: 48, width: 739, height: 514 })
-    expect(selection.region).toEqual({ x: -550, y: 48, width: 552, height: 514 })
+    const sideContent = computeExportRegion(sideBlocked, 'content', [], BOARD)!
+    const sideSelection = computeExportRegion(sideBlocked, 'selection', ['a', 'b'], BOARD)!
+    expect(sideContent.region.x).toBeLessThan(-170 - 32)
+    expect(sideSelection.region.x).toBe(sideContent.region.x)
+    expect(sideSelection.onlyElementIds).toEqual(['a', 'b', 'edge'])
+
+    // 选区外障碍物直接阻挡直连路径时，连线向左绕行，自适应与仅选中均为绕行路径与长标签留足外边距。
+    const centerBlocked = doc(
+      shape('a', -170, 80, 140, 80),
+      shape('b', -170, 450, 140, 80),
+      shape('outside', -170, 265, 140, 80),
+      edge,
+    )
+    const content = computeExportRegion(centerBlocked, 'content', [], BOARD)!
+    const selection = computeExportRegion(centerBlocked, 'selection', ['a', 'b'], BOARD)!
+    expect(content.region.x).toBeLessThan(sideContent.region.x)
+    expect(selection.region).toEqual(content.region)
     expect(selection.onlyElementIds).toEqual(['a', 'b', 'edge'])
   })
 

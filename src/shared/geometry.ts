@@ -220,21 +220,98 @@ export function computeConnectorEndpoints(
 /** 连接线出口方向 */
 export type ConnectorSide = 'top' | 'right' | 'bottom' | 'left'
 
-/** 根据显式锚点或两端相对位置选择出口方向(auto 取主轴方向)。 */
+/** 判定锚点是否为显式四向边锚点 */
+export function isConcreteConnectorSide(
+  anchor: AnchorPosition | undefined,
+): anchor is ConnectorSide {
+  return anchor === 'top' || anchor === 'right' || anchor === 'bottom' || anchor === 'left'
+}
+
+/**
+ * 根据显式锚点或两端相对位置选择出口方向。
+ * auto 模式下按元素半宽高归一化比较 |dx|/hw 与 |dy|/hh，与 intersectBoundingBox 的求交边保持一致。
+ */
 export function resolveConnectorSide(
   element: CanvasElement,
   anchor: AnchorPosition,
   toward: Point,
 ): ConnectorSide {
-  if (anchor === 'top' || anchor === 'right' || anchor === 'bottom' || anchor === 'left') {
+  if (isConcreteConnectorSide(anchor)) {
     return anchor
   }
   const bbox = computeElementBoundingBox(element)
   const center = boundingBoxCenter(bbox)
   const dx = toward.x - center.x
   const dy = toward.y - center.y
+  const hw = bbox.width / 2
+  const hh = bbox.height / 2
+  if (hw > 0 && hh > 0) {
+    if (Math.abs(dx) * hh >= Math.abs(dy) * hw) return dx >= 0 ? 'right' : 'left'
+    return dy >= 0 ? 'bottom' : 'top'
+  }
   if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? 'right' : 'left'
   return dy >= 0 ? 'bottom' : 'top'
+}
+
+/**
+ * 结合两端包围盒的实际轴向间距推导成对四向正交锚点。
+ * 当两端仅在单一轴向严格分离时（另一轴向存在投影重叠），强制沿分离轴选择出口与入口，
+ * 避免宽矩形纵向堆叠错位时误选左右反向锚点。
+ */
+export function resolveConnectorSides(
+  fromElement: CanvasElement,
+  toElement: CanvasElement,
+): { readonly fromSide: ConnectorSide; readonly toSide: ConnectorSide } {
+  const boxFrom = computeElementBoundingBox(fromElement)
+  const boxTo = computeElementBoundingBox(toElement)
+  const fromCenter = boundingBoxCenter(boxFrom)
+  const toCenter = boundingBoxCenter(boxTo)
+  const gapX =
+    boxFrom.x + boxFrom.width <= boxTo.x
+      ? boxTo.x - (boxFrom.x + boxFrom.width)
+      : boxTo.x + boxTo.width <= boxFrom.x
+        ? boxFrom.x - (boxTo.x + boxTo.width)
+        : 0
+  const gapY =
+    boxFrom.y + boxFrom.height <= boxTo.y
+      ? boxTo.y - (boxFrom.y + boxFrom.height)
+      : boxTo.y + boxTo.height <= boxFrom.y
+        ? boxFrom.y - (boxTo.y + boxTo.height)
+        : 0
+  if (gapY > 0 && gapX <= 0) {
+    return toCenter.y >= fromCenter.y
+      ? { fromSide: 'bottom', toSide: 'top' }
+      : { fromSide: 'top', toSide: 'bottom' }
+  }
+  if (gapX > 0 && gapY <= 0) {
+    return toCenter.x >= fromCenter.x
+      ? { fromSide: 'right', toSide: 'left' }
+      : { fromSide: 'left', toSide: 'right' }
+  }
+  return {
+    fromSide: resolveConnectorSide(fromElement, 'auto', toCenter),
+    toSide: resolveConnectorSide(toElement, 'auto', fromCenter),
+  }
+}
+
+/**
+ * 判定一对显式对向锚点是否与当前端点坐标方向反转（例如 right->left 但起点在终点右侧）。
+ */
+export function hasInvertedConcreteAnchors(
+  fromElement: CanvasElement,
+  toElement: CanvasElement,
+  fromAnchor?: AnchorPosition,
+  toAnchor?: AnchorPosition,
+): boolean {
+  if (!isConcreteConnectorSide(fromAnchor) || !isConcreteConnectorSide(toAnchor)) {
+    return false
+  }
+  const { from, to } = computeConnectorEndpoints(fromElement, toElement, fromAnchor, toAnchor)
+  if (fromAnchor === 'right' && toAnchor === 'left') return from.x > to.x + 1
+  if (fromAnchor === 'left' && toAnchor === 'right') return from.x < to.x - 1
+  if (fromAnchor === 'bottom' && toAnchor === 'top') return from.y > to.y + 1
+  if (fromAnchor === 'top' && toAnchor === 'bottom') return from.y < to.y - 1
+  return false
 }
 
 function offsetPoint(point: Point, side: ConnectorSide, distance: number): Point {
@@ -269,11 +346,11 @@ function dedupePoints(points: readonly Point[]): Point[] {
 /**
  * 生成连接线的正交折线控制点。
  *
- * 第一版规则:
- * - 两端先沿锚点方向外扩 CONNECTOR_GAP;
- * - 水平-水平走中线竖直折返,垂直-垂直走中线水平折返;
- * - 水平-垂直直接用一个肘点相接;
- * - 不做障碍物避让;两端包围盒不重叠时保证路径不穿过节点内部。
+ * 几何规则:
+ * - 两端先沿锚点方向外扩至多 CONNECTOR_GAP;
+ * - 对向锚点正向时走中线折返，反向时绕行垂直走廊避免穿过端点内部;
+ * - 正交混用优先采用无遮挡单拐角，回退候选同时校验两端包围盒不穿越;
+ * - 不做多障碍避让（由 canvas/layout/spatial 的 routeEdge 负责）。
  */
 export const CONNECTOR_GAP = 24
 
@@ -297,6 +374,32 @@ function pathPassesThrough(points: readonly Point[], box: BoundingBox): boolean 
     }
   }
   return false
+}
+
+function pathPassesThroughEither(
+  points: readonly Point[],
+  boxFrom: BoundingBox,
+  boxTo: BoundingBox,
+): boolean {
+  return pathPassesThrough(points, boxFrom) || pathPassesThrough(points, boxTo)
+}
+
+function corridorBetween(
+  startA: number,
+  endA: number,
+  startB: number,
+  endB: number,
+  fromCoord: number,
+  toCoord: number,
+  outward: number,
+): number {
+  if (endA <= startB) return (endA + startB) / 2
+  if (endB <= startA) return (endB + startA) / 2
+  const low = Math.min(startA, startB) - outward
+  const high = Math.max(endA, endB) + outward
+  const lowCost = Math.abs(fromCoord - low) + Math.abs(toCoord - low)
+  const highCost = Math.abs(fromCoord - high) + Math.abs(toCoord - high)
+  return lowCost <= highCost ? low : high
 }
 
 export function computeConnectorPathPoints(
@@ -333,38 +436,140 @@ export function computeConnectorPathPoints(
   const toOut = offsetPoint(to, toSide, outward)
 
   const horizontal = (side: ConnectorSide) => side === 'left' || side === 'right'
-  const points: Point[] = [from, fromOut]
 
   if (horizontal(fromSide) && horizontal(toSide)) {
+    const points: Point[] = [from, fromOut]
     const sameDirection = fromSide === toSide
-    const midX = sameDirection
-      ? fromSide === 'right'
-        ? Math.max(fromOut.x, toOut.x) + outward
-        : Math.min(fromOut.x, toOut.x) - outward
-      : (fromOut.x + toOut.x) / 2
-    points.push({ x: midX, y: fromOut.y }, { x: midX, y: toOut.y })
-  } else if (!horizontal(fromSide) && !horizontal(toSide)) {
-    const sameDirection = fromSide === toSide
-    const midY = sameDirection
-      ? fromSide === 'bottom'
-        ? Math.max(fromOut.y, toOut.y) + outward
-        : Math.min(fromOut.y, toOut.y) - outward
-      : (fromOut.y + toOut.y) / 2
-    points.push({ x: fromOut.x, y: midY }, { x: toOut.x, y: midY })
-  } else if (horizontal(fromSide)) {
-    const candidates = [[{ x: fromOut.x, y: toOut.y }], [{ x: toOut.x, y: fromOut.y }]]
-    const safe = candidates.find(
-      (candidate) => !pathPassesThrough([from, fromOut, ...candidate, toOut, to], boxTo),
-    )
-    points.push(...(safe ?? candidates[0]!))
-  } else {
-    const candidates = [[{ x: toOut.x, y: fromOut.y }], [{ x: fromOut.x, y: toOut.y }]]
-    const safe = candidates.find(
-      (candidate) => !pathPassesThrough([from, fromOut, ...candidate, toOut, to], boxTo),
-    )
-    points.push(...(safe ?? candidates[0]!))
+    const inverted =
+      !sameDirection &&
+      ((fromSide === 'right' && fromOut.x > toOut.x) ||
+        (fromSide === 'left' && fromOut.x < toOut.x))
+    if (inverted) {
+      const midY = corridorBetween(
+        boxFrom.y,
+        boxFrom.y + boxFrom.height,
+        boxTo.y,
+        boxTo.y + boxTo.height,
+        fromOut.y,
+        toOut.y,
+        outward,
+      )
+      points.push({ x: fromOut.x, y: midY }, { x: toOut.x, y: midY })
+    } else {
+      const midX = sameDirection
+        ? fromSide === 'right'
+          ? Math.max(fromOut.x, toOut.x) + outward
+          : Math.min(fromOut.x, toOut.x) - outward
+        : (fromOut.x + toOut.x) / 2
+      points.push({ x: midX, y: fromOut.y }, { x: midX, y: toOut.y })
+    }
+    points.push(toOut, to)
+    return dedupePoints(points)
   }
 
-  points.push(toOut, to)
-  return dedupePoints(points)
+  if (!horizontal(fromSide) && !horizontal(toSide)) {
+    const points: Point[] = [from, fromOut]
+    const sameDirection = fromSide === toSide
+    const inverted =
+      !sameDirection &&
+      ((fromSide === 'bottom' && fromOut.y > toOut.y) ||
+        (fromSide === 'top' && fromOut.y < toOut.y))
+    if (inverted) {
+      const midX = corridorBetween(
+        boxFrom.x,
+        boxFrom.x + boxFrom.width,
+        boxTo.x,
+        boxTo.x + boxTo.width,
+        fromOut.x,
+        toOut.x,
+        outward,
+      )
+      points.push({ x: midX, y: fromOut.y }, { x: midX, y: toOut.y })
+    } else {
+      const midY = sameDirection
+        ? fromSide === 'bottom'
+          ? Math.max(fromOut.y, toOut.y) + outward
+          : Math.min(fromOut.y, toOut.y) - outward
+        : (fromOut.y + toOut.y) / 2
+      points.push({ x: fromOut.x, y: midY }, { x: toOut.x, y: midY })
+    }
+    points.push(toOut, to)
+    return dedupePoints(points)
+  }
+
+  if (horizontal(fromSide)) {
+    const forwardX = fromSide === 'right' ? to.x > from.x : to.x < from.x
+    const forwardY = toSide === 'top' ? from.y < to.y : from.y > to.y
+    if (forwardX && forwardY) {
+      const corner = { x: to.x, y: from.y }
+      if (!pathPassesThroughEither([from, corner, to], boxFrom, boxTo)) {
+        const fromStub = offsetPoint(
+          from,
+          fromSide,
+          Math.min(outward, Math.abs(corner.x - from.x) / 2),
+        )
+        const toStub = offsetPoint(to, toSide, Math.min(outward, Math.abs(corner.y - to.y) / 2))
+        return dedupePoints([from, fromStub, corner, toStub, to])
+      }
+    }
+    const midY = corridorBetween(
+      boxFrom.y,
+      boxFrom.y + boxFrom.height,
+      boxTo.y,
+      boxTo.y + boxTo.height,
+      fromOut.y,
+      toOut.y,
+      outward,
+    )
+    const candidates: Point[][] = [
+      [{ x: fromOut.x, y: toOut.y }],
+      [{ x: toOut.x, y: fromOut.y }],
+      [
+        { x: fromOut.x, y: midY },
+        { x: toOut.x, y: midY },
+      ],
+    ]
+    const safe = candidates.find(
+      (candidate) =>
+        !pathPassesThroughEither([from, fromOut, ...candidate, toOut, to], boxFrom, boxTo),
+    )
+    return dedupePoints([from, fromOut, ...(safe ?? candidates[0]!), toOut, to])
+  }
+
+  const forwardY = fromSide === 'bottom' ? to.y > from.y : to.y < from.y
+  const forwardX = toSide === 'left' ? from.x < to.x : from.x > to.x
+  if (forwardY && forwardX) {
+    const corner = { x: from.x, y: to.y }
+    if (!pathPassesThroughEither([from, corner, to], boxFrom, boxTo)) {
+      const fromStub = offsetPoint(
+        from,
+        fromSide,
+        Math.min(outward, Math.abs(corner.y - from.y) / 2),
+      )
+      const toStub = offsetPoint(to, toSide, Math.min(outward, Math.abs(corner.x - to.x) / 2))
+      return dedupePoints([from, fromStub, corner, toStub, to])
+    }
+  }
+  const midX = corridorBetween(
+    boxFrom.x,
+    boxFrom.x + boxFrom.width,
+    boxTo.x,
+    boxTo.x + boxTo.width,
+    fromOut.x,
+    toOut.x,
+    outward,
+  )
+  const candidates: Point[][] = [
+    [{ x: toOut.x, y: fromOut.y }],
+    [{ x: fromOut.x, y: toOut.y }],
+    [
+      { x: midX, y: fromOut.y },
+      { x: midX, y: toOut.y },
+    ],
+  ]
+  const safe = candidates.find(
+    (candidate) =>
+      !pathPassesThroughEither([from, fromOut, ...candidate, toOut, to], boxFrom, boxTo),
+  )
+  return dedupePoints([from, fromOut, ...(safe ?? candidates[0]!), toOut, to])
 }

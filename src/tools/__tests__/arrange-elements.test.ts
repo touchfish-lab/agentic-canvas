@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { partitionTitleBox } from '../../canvas/layout/partitionGrid'
 import { overlaps } from '../../canvas/layout/spatial'
+import { spatialWarnings } from '../insights/spatialWarnings'
 import {
   buildConnectorElement,
   buildUserCreateTransaction,
@@ -714,5 +715,90 @@ describe('arrange_elements', () => {
     if (!result.ok) expect(result.code).toBe('invalid_params')
     const badLayout = await registry.execute(call('diagonal'), ctx)
     expect(badLayout.ok).toBe(false)
+  })
+
+  it('layered-tb 重排同步刷新过期反向显式锚点与连线包围盒，二次执行幂等', async () => {
+    const decision: CanvasElement = {
+      id: 'decision',
+      type: 'shape',
+      shapeKind: 'diamond',
+      position: { x: 400, y: 200 },
+      size: { width: 242, height: 116 },
+      text: '满足发布标准吗？',
+      style: {},
+    }
+    const passBox: CanvasElement = {
+      id: 'pass',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 100, y: 200 },
+      size: { width: 261, height: 46 },
+      text: '达标',
+      style: {},
+    }
+    const failBox: CanvasElement = {
+      id: 'fail',
+      type: 'shape',
+      shapeKind: 'rectangle',
+      position: { x: 700, y: 200 },
+      size: { width: 272, height: 46 },
+      text: '未达标',
+      style: {},
+    }
+    // 模拟在横向初排时写入的显式 right->left 与 top->bottom 锚点以及过期包围盒
+    const edgeFail = {
+      ...buildConnectorElement(decision, failBox, 'right', 'left', '未达标'),
+      id: 'edge-fail',
+      position: { x: 736, y: 2563 },
+      size: { width: 10, height: 10 },
+    }
+    const edgePass = {
+      ...buildConnectorElement(decision, passBox, 'top', 'bottom', '达标'),
+      id: 'edge-pass',
+      position: { x: 120, y: 2563 },
+      size: { width: 10, height: 10 },
+    }
+    const { registry, store, ctx } = setup([decision, passBox, failBox, edgeFail, edgePass])
+    const request = call('layered-tb', { elementIds: ['decision', 'pass', 'fail'] })
+    const preview = await registry.dryRun(request, ctx)
+    if (preview.kind !== 'plan') throw new Error('layered-tb 预览失败')
+    expect(preview.plan.updates.some((u) => u.id === 'edge-fail')).toBe(true)
+    expect(preview.plan.updates.some((u) => u.id === 'edge-pass')).toBe(true)
+
+    const result = await registry.execute(request, ctx)
+    if (!result.ok) throw new Error(result.message)
+    const { elements } = store.getDocument()
+    const updatedFail = elements['edge-fail']!
+    const updatedPass = elements['edge-pass']!
+    expect(updatedFail).toMatchObject({ fromAnchor: 'bottom', toAnchor: 'top' })
+    expect(updatedPass).toMatchObject({ fromAnchor: 'bottom', toAnchor: 'top' })
+    // 过期坐标 (736, 2563) 已被新端点投影包围盒替换
+    expect(updatedFail.position.y).toBeLessThan(1000)
+    expect(updatedPass.position.y).toBeLessThan(1000)
+    expect(spatialWarnings(store.getDocument())).toEqual([])
+
+    const again = await registry.execute(request, ctx)
+    expect(again).toMatchObject({ ok: true, affectedIds: [] })
+  })
+
+  it('grid 重排同样刷新因新布局导致反向的显式连线锚点与包围盒', async () => {
+    const a = { ...shape('a', 100, 100), size: { width: 220, height: 60 } }
+    const b = { ...shape('b', 100, 260), size: { width: 220, height: 60 } }
+    const edge = {
+      ...buildConnectorElement(a, b, 'bottom', 'top'),
+      id: 'edge-ab',
+      position: { x: 0, y: 2500 },
+      size: { width: 1, height: 1 },
+    }
+    const { registry, store, ctx } = setup([a, b, edge])
+    // 强制 2 列排成同一行，原 bottom->top 变为不匹配，自动刷新为 right->left
+    const result = await registry.execute(
+      call('grid', { elementIds: ['a', 'b'], columns: 2, gap: 40 }),
+      ctx,
+    )
+    if (!result.ok) throw new Error(result.message)
+    const updated = store.getDocument().elements['edge-ab']!
+    expect(updated).toMatchObject({ fromAnchor: 'right', toAnchor: 'left' })
+    expect(updated.position.y).toBeLessThan(500)
   })
 })
