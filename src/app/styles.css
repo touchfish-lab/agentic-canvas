@@ -5682,11 +5682,6 @@
   border-radius: 6px;
   white-space: nowrap;
 }
-.app-shell[data-search-ready='true'] .composer-actions .composer-spacer::before {
-  content: '可联网';
-  font-size: 12px;
-  white-space: nowrap;
-}
 .ctx-chips-rail[data-testid='composer-context-chips'] {
   flex-wrap: nowrap;
   overflow-x: auto;

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -8,6 +10,15 @@ import {
   saveWorkbenchPreferences,
 } from '../../../app/modelConfigPreference'
 import { WorkbenchControls } from '../ComposerControls'
+
+const BASE_STYLES_CSS = readFileSync(
+  resolve(import.meta.dirname, '../../../app/styles.css'),
+  'utf8',
+)
+const WORKBENCH_STYLES_CSS = readFileSync(
+  resolve(import.meta.dirname, '../../../app/styles/workbench.css'),
+  'utf8',
+)
 
 describe('显式画布权限模式（Agent 编辑 / Ask 只读）偏好与选择器', () => {
   beforeEach(() => {
@@ -47,5 +58,11 @@ describe('显式画布权限模式（Agent 编辑 / Ask 只读）偏好与选择
     expect(disabledTrigger.getAttribute('data-write-mode')).toBe('ask')
     expect(disabledTrigger.disabled).toBe(true)
     expect(screen.queryByTestId('canvas-write-mode-menu')).toBeNull()
+  })
+
+  it('指令栏不注入「可联网」伪元素，Ask 只读触发器保持中性风格无琥珀色高亮框', () => {
+    expect(BASE_STYLES_CSS).not.toContain('.composer-spacer::before')
+    expect(BASE_STYLES_CSS).not.toContain("content: '可联网'")
+    expect(WORKBENCH_STYLES_CSS).not.toContain('.composer-write-mode-trigger.is-read-only')
   })
 })
